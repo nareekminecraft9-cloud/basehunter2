@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
 public class BaseChunkFinder extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgBlocks = settings.createGroup("Blocks");
+    private final SettingGroup sgValuable = settings.createGroup("Valuables");
     private final SettingGroup sgLoot = settings.createGroup("LootDrop");
     private final SettingGroup sgRender = settings.createGroup("Render");
 
@@ -63,6 +64,41 @@ public class BaseChunkFinder extends Module {
             Blocks.REDSTONE_LAMP, Blocks.OBSERVER, Blocks.PISTON, Blocks.STICKY_PISTON,
             Blocks.END_ROD, Blocks.LANTERN, Blocks.BEACON, Blocks.ENCHANTING_TABLE)
         .build());
+
+    // ---- Valuables ----
+    private final Setting<Boolean> valuableEnabled = sgValuable.add(new BoolSetting.Builder()
+        .name("valuable-detect")
+        .description("貴重品ブロックを検知する。")
+        .defaultValue(true).build());
+
+    private final Setting<List<Block>> valuableBlocks = sgValuable.add(new BlockListSetting.Builder()
+        .name("valuable-blocks")
+        .description("貴重品として扱うブロック。")
+        .defaultValue(
+            Blocks.NETHERITE_BLOCK, Blocks.DIAMOND_BLOCK, Blocks.EMERALD_BLOCK,
+            Blocks.GOLD_BLOCK, Blocks.LAPIS_BLOCK)
+        .build());
+
+    private final Setting<Integer> valuableScore = sgValuable.add(new IntSetting.Builder()
+        .name("valuable-score")
+        .description("貴重品ブロック1個あたりのスコア。")
+        .defaultValue(5).min(1).sliderMax(50).build());
+
+    private final Setting<Boolean> flagOnValuable = sgValuable.add(new BoolSetting.Builder()
+        .name("flag-on-valuable")
+        .description("貴重品が1個でもあれば、スコアが足りなくても候補にする。")
+        .defaultValue(true).build());
+
+    private final Setting<Boolean> valuableAsLoot = sgValuable.add(new BoolSetting.Builder()
+        .name("valuable-appear-as-lootdrop")
+        .description("近くに誰もいないのに貴重品ブロックが出現したらLootDropとして扱う。")
+        .defaultValue(true).build());
+
+    private final Setting<SettingColor> valSide = sgValuable.add(new ColorSetting.Builder()
+        .name("valuable-side-color").defaultValue(new SettingColor(0, 220, 255, 50)).build());
+
+    private final Setting<SettingColor> valLine = sgValuable.add(new ColorSetting.Builder()
+        .name("valuable-line-color").defaultValue(new SettingColor(0, 220, 255, 255)).build());
 
     // ---- LootDrop ----
     private final Setting<Boolean> lootEnabled = sgLoot.add(new BoolSetting.Builder()
@@ -127,45 +163,49 @@ public class BaseChunkFinder extends Module {
     private static final Pattern INT = Pattern.compile("-?\\d+");
 
     private final Map<ChunkPos, Result> found = new ConcurrentHashMap<>();
+    private final Map<ChunkPos, List<BlockPos>> valuables = new ConcurrentHashMap<>();
     private final Map<BlockPos, Drop> drops = new ConcurrentHashMap<>();
     private ClientWorld lastWorld;
+    private int tickCounter = 0;
 
     public BaseChunkFinder() {
         super(BaseHunterAddon.CATEGORY, "base-chunk-finder",
-            "拠点がありそうなチャンクとLootDropを検出してハイライトする。");
+            "拠点がありそうなチャンク、貴重品ブロック、LootDropを検出してハイライトする。");
     }
 
     @Override
     public void onActivate() {
-        found.clear();
-        drops.clear();
+        clearAll();
         lastWorld = mc.world;
     }
 
     @Override
     public void onDeactivate() {
-        found.clear();
-        drops.clear();
+        clearAll();
     }
 
     @EventHandler
     private void onGameLeft(GameLeftEvent event) {
+        clearAll();
+    }
+
+    private void clearAll() {
         found.clear();
+        valuables.clear();
         drops.clear();
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.world != lastWorld) {
-            found.clear();
-            drops.clear();
+            clearAll();
             lastWorld = mc.world;
         }
         if (mc.world == null) return;
 
         long now = System.currentTimeMillis();
         long timeout = lootTimeout.get() * 60_000L;
-        Set<Block> lootSet = new HashSet<>(lootBlocks.get());
+        Set<Block> lootSet = lootSet();
 
         for (Drop d : drops.values()) {
             BlockPos p = d.pos();
@@ -179,23 +219,53 @@ public class BaseChunkFinder extends Module {
                 }
             }
         }
+
+        // 貴重品ブロックが無くなっていたら、表示から消す
+        tickCounter++;
+        if (tickCounter % 40 == 0) {
+            Set<Block> valSet = new HashSet<>(valuableBlocks.get());
+            for (Map.Entry<ChunkPos, List<BlockPos>> e : valuables.entrySet()) {
+                ChunkPos cp = e.getKey();
+                if (!mc.world.getChunkManager().isChunkLoaded(cp.x, cp.z)) continue;
+
+                List<BlockPos> keep = new ArrayList<>();
+                for (BlockPos p : e.getValue()) {
+                    if (valSet.contains(mc.world.getBlockState(p).getBlock())) keep.add(p);
+                }
+                if (keep.isEmpty()) {
+                    valuables.remove(cp);
+                } else if (keep.size() != e.getValue().size()) {
+                    valuables.put(cp, keep);
+                }
+            }
+        }
     }
 
-    // ---------------- 拠点チャンク検出 ----------------
+    private Set<Block> lootSet() {
+        Set<Block> set = new HashSet<>(lootBlocks.get());
+        if (valuableAsLoot.get()) set.addAll(valuableBlocks.get());
+        return set;
+    }
+
+    // ---------------- 拠点チャンク・貴重品の検出 ----------------
 
     @EventHandler
     private void onChunkData(ChunkDataEvent event) {
         final WorldChunk chunk = event.chunk();
         final Set<Block> blockSet = new HashSet<>(artificialBlocks.get());
-        MeteorExecutor.execute(() -> scan(chunk, blockSet));
+        final Set<Block> valSet = valuableEnabled.get() ? new HashSet<>(valuableBlocks.get()) : new HashSet<>();
+        final int valPoints = valuableScore.get();
+        final boolean flagVal = flagOnValuable.get();
+        MeteorExecutor.execute(() -> scan(chunk, blockSet, valSet, valPoints, flagVal));
     }
 
-    private void scan(WorldChunk chunk, Set<Block> blockSet) {
+    private void scan(WorldChunk chunk, Set<Block> blockSet, Set<Block> valSet, int valPoints, boolean flagVal) {
         try {
             ChunkPos pos = chunk.getPos();
 
             if (Math.max(Math.abs(pos.x), Math.abs(pos.z)) < ignoreRadius.get()) {
                 found.remove(pos);
+                valuables.remove(pos);
                 return;
             }
 
@@ -210,40 +280,77 @@ public class BaseChunkFinder extends Module {
                 a[1] += w;
             }
 
-            if (!blockSet.isEmpty()) {
+            List<BlockPos> valPositions = new ArrayList<>();
+            int valTotal = 0;
+
+            if (!blockSet.isEmpty() || !valSet.isEmpty()) {
                 Map<Block, Integer> counts = new HashMap<>();
-                for (ChunkSection section : chunk.getSectionArray()) {
+                Map<Block, Integer> valCounts = new HashMap<>();
+
+                ChunkSection[] sections = chunk.getSectionArray();
+                for (int i = 0; i < sections.length; i++) {
+                    ChunkSection section = sections[i];
                     if (section == null || section.isEmpty()) continue;
-                    if (!section.hasAny(state -> blockSet.contains(state.getBlock()))) continue;
+                    if (!section.hasAny(state -> blockSet.contains(state.getBlock()) || valSet.contains(state.getBlock()))) continue;
+
+                    int baseY = (chunk.getBottomSectionCoord() + i) << 4;
 
                     for (int x = 0; x < 16; x++) {
                         for (int y = 0; y < 16; y++) {
                             for (int z = 0; z < 16; z++) {
                                 Block b = section.getBlockState(x, y, z).getBlock();
-                                if (blockSet.contains(b)) counts.merge(b, 1, Integer::sum);
+                                if (valSet.contains(b)) {
+                                    valCounts.merge(b, 1, Integer::sum);
+                                    if (valPositions.size() < 256) {
+                                        valPositions.add(new BlockPos(pos.getStartX() + x, baseY + y, pos.getStartZ() + z));
+                                    }
+                                } else if (blockSet.contains(b)) {
+                                    counts.merge(b, 1, Integer::sum);
+                                }
                             }
                         }
                     }
                 }
+
                 for (Map.Entry<Block, Integer> e : counts.entrySet()) {
                     int[] a = parts.computeIfAbsent(e.getKey().getName().getString(), k -> new int[2]);
                     a[0] += e.getValue();
                     a[1] += e.getValue();
                 }
+
+                for (Map.Entry<Block, Integer> e : valCounts.entrySet()) {
+                    int[] a = parts.computeIfAbsent(e.getKey().getName().getString() + "(貴重品)", k -> new int[2]);
+                    a[0] += e.getValue();
+                    a[1] += e.getValue() * valPoints;
+                    valTotal += e.getValue();
+                }
+            }
+
+            if (valPositions.isEmpty()) {
+                valuables.remove(pos);
+            } else {
+                valuables.put(pos, valPositions);
             }
 
             int score = 0;
             for (int[] a : parts.values()) score += a[1];
 
-            if (score >= threshold.get()) {
+            boolean flagged = score >= threshold.get() || (flagVal && valTotal > 0);
+
+            if (flagged) {
                 String reason = describe(parts);
                 boolean isNew = found.put(pos, new Result(score, reason)) == null;
                 if (isNew && notify.get()) {
                     final int s = score;
+                    final BlockPos first = valPositions.isEmpty() ? null : valPositions.get(0);
                     mc.execute(() -> {
                         ChatUtils.info("BaseHunter: 候補 chunk (%d, %d) / block (%d, %d) / score %d",
                             pos.x, pos.z, pos.getStartX(), pos.getStartZ(), s);
                         ChatUtils.info("BaseHunter:   理由: %s", reason);
+                        if (first != null) {
+                            ChatUtils.info("BaseHunter:   貴重品の位置(例): (%d, %d, %d)",
+                                first.getX(), first.getY(), first.getZ());
+                        }
                     });
                 }
             } else {
@@ -262,7 +369,7 @@ public class BaseChunkFinder extends Module {
         for (Map.Entry<String, int[]> e : list) {
             if (n >= 6) break;
             if (n > 0) sb.append(", ");
-            sb.append(e.getKey()).append("x").append(e.getValue()[0])
+            sb.append(e.getKey()).append(" x").append(e.getValue()[0])
               .append("(+").append(e.getValue()[1]).append(")");
             n++;
         }
@@ -304,7 +411,7 @@ public class BaseChunkFinder extends Module {
     private void onBlockUpdate(BlockUpdateEvent event) {
         if (!lootEnabled.get() || mc.world == null || mc.player == null) return;
 
-        Set<Block> lootSet = new HashSet<>(lootBlocks.get());
+        Set<Block> lootSet = lootSet();
         Block newBlock = event.newState.getBlock();
         Block oldBlock = event.oldState.getBlock();
 
@@ -375,7 +482,8 @@ public class BaseChunkFinder extends Module {
 
         int n = nums.size();
         if (n >= 3) {
-            int y = Math.max(mc.world.getBottomY(), Math.min(mc.world.getBottomY() + mc.world.getHeight(), nums.get(n - 2)));
+            int bottom = mc.world.getBottomY();
+            int y = Math.max(bottom, Math.min(bottom + mc.world.getHeight(), nums.get(n - 2)));
             return new BlockPos(nums.get(n - 3), y, nums.get(n - 1));
         }
         if (n == 2) {
@@ -396,6 +504,7 @@ public class BaseChunkFinder extends Module {
         int pcz = mc.player.getChunkPos().z;
         int maxDist = renderDistance.get();
 
+        // 拠点候補のチャンク
         for (Map.Entry<ChunkPos, Result> e : found.entrySet()) {
             ChunkPos p = e.getKey();
             if (Math.max(Math.abs(p.x - pcx), Math.abs(p.z - pcz)) > maxDist) continue;
@@ -413,16 +522,28 @@ public class BaseChunkFinder extends Module {
             }
         }
 
+        // 貴重品ブロック
+        for (Map.Entry<ChunkPos, List<BlockPos>> e : valuables.entrySet()) {
+            ChunkPos cp = e.getKey();
+            if (Math.max(Math.abs(cp.x - pcx), Math.abs(cp.z - pcz)) > maxDist) continue;
+
+            for (BlockPos p : e.getValue()) {
+                event.renderer.box(
+                    p.getX(), p.getY(), p.getZ(),
+                    p.getX() + 1, p.getY() + 1, p.getZ() + 1,
+                    valSide.get(), valLine.get(), ShapeMode.Both, 0);
+            }
+        }
+
+        // LootDrop
         for (Drop d : drops.values()) {
             BlockPos p = d.pos();
 
-            // 箱の枠
             event.renderer.box(
                 p.getX(), p.getY(), p.getZ(),
                 p.getX() + 1, p.getY() + 1, p.getZ() + 1,
                 lootSide.get(), lootLine.get(), ShapeMode.Both, 0);
 
-            // 空まで伸びる細い柱
             event.renderer.box(
                 p.getX() + 0.4, minY, p.getZ() + 0.4,
                 p.getX() + 0.6, maxY, p.getZ() + 0.6,
