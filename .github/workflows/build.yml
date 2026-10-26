@@ -21,7 +21,13 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build
-        run: ./gradlew build
+        run: |
+          ./gradlew build --console=plain > build.log 2>&1 || {
+            MSG=$(grep -E "error:|What went wrong|Could not|Caused by|Execution failed|FAILURE" -A3 build.log | head -40 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
+            echo "::error title=BuildError::$MSG"
+            tail -n 60 build.log >> $GITHUB_STEP_SUMMARY
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v4
         with:
