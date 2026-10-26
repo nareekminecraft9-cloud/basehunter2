@@ -174,7 +174,7 @@ public class BaseChunkFinder extends Module {
         if (mc.player == null || mc.world == null) return;
 
         double minY = mc.world.getBottomY();
-    　　double maxY = mc.world.getBottomY() + mc.world.getHeight();
+        double maxY = mc.world.getBottomY() + mc.world.getHeight();
         int pcx = mc.player.getChunkPos().x;
         int pcz = mc.player.getChunkPos().z;
         int maxDist = renderDistance.get();
