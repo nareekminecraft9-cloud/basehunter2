@@ -106,7 +106,7 @@ public class BaseChunkFinder extends Module {
 
     @EventHandler
     private void onChunkData(ChunkDataEvent event) {
-        final WorldChunk chunk = event.chunk;
+               final WorldChunk chunk = event.chunk();
         final Set<Block> blockSet = new HashSet<>(artificialBlocks.get());
         MeteorExecutor.execute(() -> scan(chunk, blockSet));
     }
@@ -174,7 +174,7 @@ public class BaseChunkFinder extends Module {
         if (mc.player == null || mc.world == null) return;
 
         double minY = mc.world.getBottomY();
-        double maxY = mc.world.getTopY();
+    　　double maxY = mc.world.getBottomY() + mc.world.getHeight();
         int pcx = mc.player.getChunkPos().x;
         int pcz = mc.player.getChunkPos().z;
         int maxDist = renderDistance.get();
