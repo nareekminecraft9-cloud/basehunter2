@@ -35,6 +35,7 @@ public class BaseChunkFinder extends Module {
     private final SettingGroup sgBlocks = settings.createGroup("Blocks");
     private final SettingGroup sgValuable = settings.createGroup("Valuables");
     private final SettingGroup sgLoot = settings.createGroup("LootDrop");
+    private final SettingGroup sgExisting = settings.createGroup("ExistingLootDrop");
     private final SettingGroup sgRender = settings.createGroup("Render");
 
     // ---- General ----
@@ -100,7 +101,7 @@ public class BaseChunkFinder extends Module {
     private final Setting<SettingColor> valLine = sgValuable.add(new ColorSetting.Builder()
         .name("valuable-line-color").defaultValue(new SettingColor(0, 220, 255, 255)).build());
 
-    // ---- LootDrop ----
+    // ---- LootDrop (出現を検知) ----
     private final Setting<Boolean> lootEnabled = sgLoot.add(new BoolSetting.Builder()
         .name("lootdrop-detect")
         .description("LootDropを検知する。")
@@ -139,6 +140,39 @@ public class BaseChunkFinder extends Module {
     private final Setting<SettingColor> lootLine = sgLoot.add(new ColorSetting.Builder()
         .name("lootdrop-line-color").defaultValue(new SettingColor(255, 215, 0, 255)).build());
 
+    // ---- ExistingLootDrop (設置済みを検知) ----
+    private final Setting<Boolean> existingEnabled = sgExisting.add(new BoolSetting.Builder()
+        .name("existing-lootdrop-detect")
+        .description("すでに置いてあるLootDropを、貴重品ブロックのまとまりから検知する。")
+        .defaultValue(true).build());
+
+    private final Setting<List<Block>> ldBlocks = sgExisting.add(new BlockListSetting.Builder()
+        .name("ld-valuable-blocks")
+        .description("LootDropの目印にするブロック。天然では生成されないものがおすすめ。")
+        .defaultValue(Blocks.NETHERITE_BLOCK, Blocks.DIAMOND_BLOCK, Blocks.EMERALD_BLOCK)
+        .build());
+
+    private final Setting<Boolean> onlyUnderwater = sgExisting.add(new BoolSetting.Builder()
+        .name("only-underwater")
+        .description("水に接しているブロックだけ対象にする(海中のLootDrop用)。")
+        .defaultValue(true).build());
+
+    private final Setting<Integer> minLdValuables = sgExisting.add(new IntSetting.Builder()
+        .name("min-valuables")
+        .description("同じチャンクにこの個数以上あれば検知する。")
+        .defaultValue(1).min(1).sliderMax(50).build());
+
+    private final Setting<Integer> minLdBarrels = sgExisting.add(new IntSetting.Builder()
+        .name("min-barrels")
+        .description("同じチャンクに樽がこの数以上必要。0なら樽は不要。")
+        .defaultValue(0).min(0).sliderMax(50).build());
+
+    private final Setting<SettingColor> existSide = sgExisting.add(new ColorSetting.Builder()
+        .name("existing-side-color").defaultValue(new SettingColor(255, 0, 255, 40)).build());
+
+    private final Setting<SettingColor> existLine = sgExisting.add(new ColorSetting.Builder()
+        .name("existing-line-color").defaultValue(new SettingColor(255, 0, 255, 255)).build());
+
     // ---- Render ----
     private final Setting<Integer> renderDistance = sgRender.add(new IntSetting.Builder()
         .name("render-distance")
@@ -159,11 +193,13 @@ public class BaseChunkFinder extends Module {
 
     private record Result(int score, String reason) {}
     private record Drop(BlockPos pos, long time, String reason, boolean checkBlock) {}
+    private record Cluster(List<BlockPos> positions, BlockPos min, BlockPos max, String reason) {}
 
     private static final Pattern INT = Pattern.compile("-?\\d+");
 
     private final Map<ChunkPos, Result> found = new ConcurrentHashMap<>();
     private final Map<ChunkPos, List<BlockPos>> valuables = new ConcurrentHashMap<>();
+    private final Map<ChunkPos, Cluster> existingLoot = new ConcurrentHashMap<>();
     private final Map<BlockPos, Drop> drops = new ConcurrentHashMap<>();
     private ClientWorld lastWorld;
     private int tickCounter = 0;
@@ -192,6 +228,7 @@ public class BaseChunkFinder extends Module {
     private void clearAll() {
         found.clear();
         valuables.clear();
+        existingLoot.clear();
         drops.clear();
     }
 
@@ -220,9 +257,9 @@ public class BaseChunkFinder extends Module {
             }
         }
 
-        // 貴重品ブロックが無くなっていたら、表示から消す
         tickCounter++;
         if (tickCounter % 40 == 0) {
+            // 貴重品ブロックが無くなっていたら、表示から消す
             Set<Block> valSet = new HashSet<>(valuableBlocks.get());
             for (Map.Entry<ChunkPos, List<BlockPos>> e : valuables.entrySet()) {
                 ChunkPos cp = e.getKey();
@@ -238,6 +275,22 @@ public class BaseChunkFinder extends Module {
                     valuables.put(cp, keep);
                 }
             }
+
+            // 設置済みLootDropの目印が無くなっていたら、表示から消す
+            Set<Block> ldSet = new HashSet<>(ldBlocks.get());
+            for (Map.Entry<ChunkPos, Cluster> e : existingLoot.entrySet()) {
+                ChunkPos cp = e.getKey();
+                if (!mc.world.getChunkManager().isChunkLoaded(cp.x, cp.z)) continue;
+
+                boolean any = false;
+                for (BlockPos p : e.getValue().positions()) {
+                    if (ldSet.contains(mc.world.getBlockState(p).getBlock())) {
+                        any = true;
+                        break;
+                    }
+                }
+                if (!any) existingLoot.remove(cp);
+            }
         }
     }
 
@@ -247,7 +300,7 @@ public class BaseChunkFinder extends Module {
         return set;
     }
 
-    // ---------------- 拠点チャンク・貴重品の検出 ----------------
+    // ---------------- 拠点チャンク・貴重品・設置済みLootDropの検出 ----------------
 
     @EventHandler
     private void onChunkData(ChunkDataEvent event) {
@@ -266,13 +319,16 @@ public class BaseChunkFinder extends Module {
             if (Math.max(Math.abs(pos.x), Math.abs(pos.z)) < ignoreRadius.get()) {
                 found.remove(pos);
                 valuables.remove(pos);
+                existingLoot.remove(pos);
                 return;
             }
 
             // 名前 -> {個数, 点数}
             Map<String, int[]> parts = new HashMap<>();
+            List<BlockPos> barrels = new ArrayList<>();
 
             for (BlockEntity be : new ArrayList<>(chunk.getBlockEntities().values())) {
+                if (be instanceof BarrelBlockEntity) barrels.add(be.getPos());
                 int w = weight(be);
                 if (w <= 0) continue;
                 int[] a = parts.computeIfAbsent(label(be), k -> new int[2]);
@@ -280,10 +336,14 @@ public class BaseChunkFinder extends Module {
                 a[1] += w;
             }
 
+            Set<Block> ldSet = existingEnabled.get() ? new HashSet<>(ldBlocks.get()) : new HashSet<>();
+            boolean underwaterOnly = onlyUnderwater.get();
+
             List<BlockPos> valPositions = new ArrayList<>();
+            List<BlockPos> ldPositions = new ArrayList<>();
             int valTotal = 0;
 
-            if (!blockSet.isEmpty() || !valSet.isEmpty()) {
+            if (!blockSet.isEmpty() || !valSet.isEmpty() || !ldSet.isEmpty()) {
                 Map<Block, Integer> counts = new HashMap<>();
                 Map<Block, Integer> valCounts = new HashMap<>();
 
@@ -291,7 +351,10 @@ public class BaseChunkFinder extends Module {
                 for (int i = 0; i < sections.length; i++) {
                     ChunkSection section = sections[i];
                     if (section == null || section.isEmpty()) continue;
-                    if (!section.hasAny(state -> blockSet.contains(state.getBlock()) || valSet.contains(state.getBlock()))) continue;
+                    if (!section.hasAny(state -> {
+                        Block bl = state.getBlock();
+                        return blockSet.contains(bl) || valSet.contains(bl) || ldSet.contains(bl);
+                    })) continue;
 
                     int baseY = (chunk.getBottomSectionCoord() + i) << 4;
 
@@ -299,6 +362,7 @@ public class BaseChunkFinder extends Module {
                         for (int y = 0; y < 16; y++) {
                             for (int z = 0; z < 16; z++) {
                                 Block b = section.getBlockState(x, y, z).getBlock();
+
                                 if (valSet.contains(b)) {
                                     valCounts.merge(b, 1, Integer::sum);
                                     if (valPositions.size() < 256) {
@@ -306,6 +370,11 @@ public class BaseChunkFinder extends Module {
                                     }
                                 } else if (blockSet.contains(b)) {
                                     counts.merge(b, 1, Integer::sum);
+                                }
+
+                                if (ldSet.contains(b) && ldPositions.size() < 256) {
+                                    BlockPos bp = new BlockPos(pos.getStartX() + x, baseY + y, pos.getStartZ() + z);
+                                    if (!underwaterOnly || nearWater(chunk, bp)) ldPositions.add(bp);
                                 }
                             }
                         }
@@ -332,6 +401,41 @@ public class BaseChunkFinder extends Module {
                 valuables.put(pos, valPositions);
             }
 
+            // ---- 設置済みLootDrop判定 ----
+            if (existingEnabled.get()
+                && ldPositions.size() >= minLdValuables.get()
+                && barrels.size() >= minLdBarrels.get()) {
+
+                int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                for (BlockPos p : ldPositions) {
+                    minX = Math.min(minX, p.getX());
+                    minY = Math.min(minY, p.getY());
+                    minZ = Math.min(minZ, p.getZ());
+                    maxX = Math.max(maxX, p.getX());
+                    maxY = Math.max(maxY, p.getY());
+                    maxZ = Math.max(maxZ, p.getZ());
+                }
+
+                String r = (underwaterOnly ? "海中の" : "") + "貴重品ブロック x" + ldPositions.size()
+                    + " / 樽 x" + barrels.size();
+                Cluster cluster = new Cluster(new ArrayList<>(ldPositions),
+                    new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), r);
+
+                boolean isNew = existingLoot.put(pos, cluster) == null;
+                if (isNew && notify.get()) {
+                    final BlockPos first = ldPositions.get(0);
+                    mc.execute(() -> {
+                        ChatUtils.info("BaseHunter: LootDrop候補(設置済み) chunk (%d, %d) / (%d, %d, %d)",
+                            pos.x, pos.z, first.getX(), first.getY(), first.getZ());
+                        ChatUtils.info("BaseHunter:   理由: %s", r);
+                    });
+                }
+            } else {
+                existingLoot.remove(pos);
+            }
+
+            // ---- 拠点判定 ----
             int score = 0;
             for (int[] a : parts.values()) score += a[1];
 
@@ -358,6 +462,27 @@ public class BaseChunkFinder extends Module {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    // 上下左右(同じチャンク内)に水があるか
+    private boolean nearWater(WorldChunk chunk, BlockPos p) {
+        int[][] d = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
+        ChunkPos cp = chunk.getPos();
+        int bottom = chunk.getBottomY();
+        int top = bottom + chunk.getHeight();
+
+        for (int[] o : d) {
+            int x = p.getX() + o[0];
+            int y = p.getY() + o[1];
+            int z = p.getZ() + o[2];
+            if (x < cp.getStartX() || x > cp.getEndX() || z < cp.getStartZ() || z > cp.getEndZ()) continue;
+            if (y < bottom || y >= top) continue;
+            try {
+                if (chunk.getBlockState(new BlockPos(x, y, z)).isOf(Blocks.WATER)) return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
     }
 
     private String describe(Map<String, int[]> parts) {
@@ -405,7 +530,7 @@ public class BaseChunkFinder extends Module {
         return 0;
     }
 
-    // ---------------- LootDrop 検知 ----------------
+    // ---------------- LootDrop 出現の検知 ----------------
 
     @EventHandler
     private void onBlockUpdate(BlockUpdateEvent event) {
@@ -419,7 +544,6 @@ public class BaseChunkFinder extends Module {
 
         BlockPos pos = event.pos.toImmutable();
 
-        // 近くに他のプレイヤーがいたら、プレイヤーが置いたものとして無視
         double limit = playerDistance.get();
         if (limit > 0) {
             for (PlayerEntity p : mc.world.getPlayers()) {
@@ -444,7 +568,7 @@ public class BaseChunkFinder extends Module {
         if (!lootEnabled.get() || mc.world == null || mc.player == null) return;
 
         String msg = event.getMessage().getString();
-        if (msg.contains("BaseHunter")) return; // 自分の通知は無視
+        if (msg.contains("BaseHunter")) return;
 
         String lower = msg.toLowerCase();
         String hit = null;
@@ -535,7 +659,38 @@ public class BaseChunkFinder extends Module {
             }
         }
 
-        // LootDrop
+        // 設置済みLootDrop(まとまり)
+        for (Map.Entry<ChunkPos, Cluster> e : existingLoot.entrySet()) {
+            ChunkPos cp = e.getKey();
+            if (Math.max(Math.abs(cp.x - pcx), Math.abs(cp.z - pcz)) > maxDist) continue;
+
+            Cluster c = e.getValue();
+            BlockPos a = c.min();
+            BlockPos b = c.max();
+
+            event.renderer.box(
+                a.getX() - 1, a.getY() - 1, a.getZ() - 1,
+                b.getX() + 2, b.getY() + 2, b.getZ() + 2,
+                existSide.get(), existLine.get(), ShapeMode.Both, 0);
+
+            double cx = (a.getX() + b.getX()) / 2.0 + 0.5;
+            double cz = (a.getZ() + b.getZ()) / 2.0 + 0.5;
+            double cy = (a.getY() + b.getY()) / 2.0 + 0.5;
+
+            event.renderer.box(
+                cx - 0.1, minY, cz - 0.1,
+                cx + 0.1, maxY, cz + 0.1,
+                existSide.get(), existLine.get(), ShapeMode.Lines, 0);
+
+            if (lootTracer.get()) {
+                event.renderer.line(
+                    RenderUtils.center.x, RenderUtils.center.y, RenderUtils.center.z,
+                    cx, cy, cz,
+                    existLine.get());
+            }
+        }
+
+        // LootDrop(出現)
         for (Drop d : drops.values()) {
             BlockPos p = d.pos();
 
@@ -560,6 +715,6 @@ public class BaseChunkFinder extends Module {
 
     @Override
     public String getInfoString() {
-        return found.size() + "/" + drops.size();
+        return found.size() + "/" + existingLoot.size() + "/" + drops.size();
     }
 }
