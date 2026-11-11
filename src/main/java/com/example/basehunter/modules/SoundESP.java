@@ -198,7 +198,7 @@ public class SoundESP extends Module {
         }
         if (kind == null) return;
 
-        double dist = mc.player.getPos().distanceTo(new Vec3d(x, y, z));
+        double dist = mc.player.getEyePos().distanceTo(new Vec3d(x, y, z));
         if (dist < minDistance.get()) return;
 
         marks.add(new Mark(x, y, z, System.currentTimeMillis(), id, kind));
