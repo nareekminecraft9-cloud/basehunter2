@@ -12,6 +12,7 @@ import net.minecraft.util.math.Vec3d;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 
 public class AimAssist extends Module {
     private final SettingGroup sg = settings.getDefaultGroup();
@@ -59,7 +60,7 @@ public class AimAssist extends Module {
     }
 
     private Entity findTarget() {
-        List<Entity> candidates = mc.world.getEntities().stream()
+        List<Entity> candidates = StreamSupport.stream(mc.world.getEntities().spliterator(), false)
             .filter(e -> e instanceof PlayerEntity && e != mc.player)
             .filter(e -> mc.player.distanceTo(e) <= range.get())
             .sorted(Comparator.comparingDouble(e -> mc.player.distanceTo((Entity) e)))
