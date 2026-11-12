@@ -1,6 +1,8 @@
 package com.example.basehunter;
 
+import com.example.basehunter.modules.AmethystESP;
 import com.example.basehunter.modules.BaseChunkFinder;
+import com.example.basehunter.modules.SoundESP;
 import com.mojang.logging.LogUtils;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Category;
@@ -15,6 +17,8 @@ public class BaseHunterAddon extends MeteorAddon {
     public void onInitialize() {
         LOG.info("BaseHunter addon loaded");
         Modules.get().add(new BaseChunkFinder());
+        Modules.get().add(new AmethystESP());
+        Modules.get().add(new SoundESP());
     }
 
     @Override
