@@ -4,9 +4,10 @@ import com.example.basehunter.BaseHunterAddon;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.item.ItemStack;
+import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 
 public class MaceCombo extends Module {
@@ -39,7 +40,7 @@ public class MaceCombo extends Module {
         }
     }
 
-    private void switchTo(net.minecraft.item.Item item) {
+    private void switchTo(Item item) {
         FindItemResult result = InvUtils.findInHotbar(item);
         if (result.found()) {
             InvUtils.swap(result.slot(), false);
@@ -47,11 +48,11 @@ public class MaceCombo extends Module {
     }
 
     private void switchToAxe() {
-        net.minecraft.item.Item[] axes = {
+        Item[] axes = {
             Items.NETHERITE_AXE, Items.DIAMOND_AXE, Items.IRON_AXE,
             Items.STONE_AXE, Items.GOLDEN_AXE, Items.WOODEN_AXE
         };
-        for (net.minecraft.item.Item axe : axes) {
+        for (Item axe : axes) {
             FindItemResult result = InvUtils.findInHotbar(axe);
             if (result.found()) {
                 InvUtils.swap(result.slot(), false);
