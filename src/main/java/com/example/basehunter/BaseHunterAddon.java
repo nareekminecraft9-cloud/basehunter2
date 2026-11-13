@@ -19,6 +19,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new SoundESP());
         Modules.get().add(new AimAssist());
         Modules.get().add(new MaceCombo());
+        Modules.get().add(new ElytraMaceAuto());
     }
 
     @Override
@@ -29,6 +30,5 @@ public class BaseHunterAddon extends MeteorAddon {
     @Override
     public String getPackage() {
         return "com.example.basehunter";
-        Modules.get().add(new ElytraMaceAuto());
     }
 }
