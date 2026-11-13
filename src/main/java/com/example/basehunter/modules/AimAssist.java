@@ -18,17 +18,28 @@ public class AimAssist extends Module {
     private final SettingGroup sg = settings.getDefaultGroup();
 
     private final Setting<Double> range = sg.add(new DoubleSetting.Builder()
-        .name("range").defaultValue(5.0).min(1).sliderMax(10).build());
+        .name("range")
+        .description("この距離以内の相手にだけ反応する。")
+        .defaultValue(3.5).min(1).sliderMax(10).build());
 
     private final Setting<Double> fov = sg.add(new DoubleSetting.Builder()
-        .name("fov").defaultValue(60).min(1).sliderMax(180).build());
+        .name("fov")
+        .description("この視野角(度)以内の相手だけ狙う。狭いほど、画面の端の相手を無視する。")
+        .defaultValue(45.0).min(1).sliderMax(180).build());
 
     private final Setting<Double> strength = sg.add(new DoubleSetting.Builder()
-        .name("strength").description("視点を、相手に寄せる強さ(0〜1)。1で即座に合わせる。")
-        .defaultValue(0.3).min(0.01).sliderMax(1).build());
+        .name("strength")
+        .description("視点を、相手に寄せる強さ(0〜1)。低いほど、ゆっくり、自然に動く。")
+        .defaultValue(0.1).min(0.01).sliderMax(1).build());
+
+    private final Setting<Double> randomness = sg.add(new DoubleSetting.Builder()
+        .name("randomness")
+        .description("動きの強さを、毎回、少しランダムにブレさせる(0で完全固定)。")
+        .defaultValue(0.1).min(0).sliderMax(0.5).build());
 
     private final Setting<Boolean> onlyWhileAttacking = sg.add(new BoolSetting.Builder()
-        .name("only-while-attacking").description("自分がクリックしているときだけ働く。")
+        .name("only-while-attacking")
+        .description("自分がクリックしているときだけ働く。")
         .defaultValue(true).build());
 
     public AimAssist() {
@@ -55,6 +66,11 @@ public class AimAssist extends Module {
         float desiredPitch = (float) -Math.toDegrees(Math.atan2(dy, dist));
 
         float s = strength.get().floatValue();
+        if (randomness.get() > 0) {
+            s += (float) ((Math.random() - 0.5) * randomness.get());
+            s = Math.max(0.01f, Math.min(1f, s));
+        }
+
         mc.player.setYaw(lerpAngle(mc.player.getYaw(), desiredYaw, s));
         mc.player.setPitch(mc.player.getPitch() + (desiredPitch - mc.player.getPitch()) * s);
     }
