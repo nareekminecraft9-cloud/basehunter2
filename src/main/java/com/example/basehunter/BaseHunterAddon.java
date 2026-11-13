@@ -29,5 +29,6 @@ public class BaseHunterAddon extends MeteorAddon {
     @Override
     public String getPackage() {
         return "com.example.basehunter";
+        Modules.get().add(new ElytraMaceAuto());
     }
 }
