@@ -10,8 +10,6 @@ import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
 
@@ -25,7 +23,6 @@ public class ElytraMaceAuto extends Module {
     private final SettingGroup sgDive = settings.createGroup("Dive");
     private final SettingGroup sgRecover = settings.createGroup("Recover");
 
-    // ---- General ----
     private final Setting<Double> targetRange = sgGeneral.add(new DoubleSetting.Builder()
         .name("target-range")
         .description("この距離以内に、相手が真下にいたら、ダイブを始める。")
@@ -34,7 +31,6 @@ public class ElytraMaceAuto extends Module {
     private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder()
         .name("chat-notify").defaultValue(true).build());
 
-    // ---- Dive(急降下) ----
     private final Setting<Double> diveAngleTolerance = sgDive.add(new DoubleSetting.Builder()
         .name("angle-tolerance")
         .description("相手が、自分の真下(この角度以内)にいたら、ダイブを始める。")
@@ -45,7 +41,6 @@ public class ElytraMaceAuto extends Module {
         .description("この距離まで近づいたら、メイスで殴る。")
         .defaultValue(4.0).min(1).sliderMax(10).build());
 
-    // ---- Recover(再発進) ----
     private final Setting<Boolean> autoRecover = sgRecover.add(new BoolSetting.Builder()
         .name("auto-recover")
         .description("殴ったあと、自動でロケット花火を使い、エリトラを再び開く。")
@@ -80,9 +75,8 @@ public class ElytraMaceAuto extends Module {
         }
     }
 
-    // ---- IDLE: 相手が真下にいないか、常に見張る ----
     private void tickIdle() {
-        if (!mc.player.getAbilities().flying && !isGliding()) return; // エリトラ飛行中だけ動作する
+        if (!isGliding()) return;
 
         Entity target = findTargetBelow();
         if (target == null) return;
@@ -93,12 +87,10 @@ public class ElytraMaceAuto extends Module {
         }
     }
 
-    // ---- DIVING: エリトラを閉じて、落下し、十分近づいたら殴る ----
     private void tickDiving() {
         Entity target = findTargetBelow();
 
         if (target == null) {
-            // 対象を見失ったら、安全のため回復へ
             state = State.RECOVERING;
             return;
         }
@@ -118,44 +110,36 @@ public class ElytraMaceAuto extends Module {
             return;
         }
 
-        // 地面に近づきすぎたら、殴れなくても回復に入る
         double heightAboveGround = estimateHeightAboveGround();
         if (heightAboveGround < minHeightAboveGround.get()) {
             state = State.RECOVERING;
         }
     }
 
-    // ---- RECOVERING: ロケット花火を使って、エリトラを開き直す ----
     private void tickRecovering() {
-        if (!isGliding()) {
-            // 落下速度が速すぎる、または地面に着いた
-            if (mc.player.isOnGround()) {
-                state = State.IDLE;
-                return;
-            }
+        if (mc.player.isOnGround()) {
+            state = State.IDLE;
+            return;
         }
 
         if (autoRecover.get()) {
             useFirework();
         }
 
-        // 上昇・水平に戻ったら、通常状態へ
         if (mc.player.getVelocity().y > -0.2) {
             state = State.IDLE;
         }
     }
 
-    // ---- 補助関数 ----
-
     private boolean isGliding() {
-        return mc.player.isFallFlying();
+        return mc.player.isGliding();
     }
 
     private Entity findTargetBelow() {
         List<Entity> candidates = StreamSupport.stream(mc.world.getEntities().spliterator(), false)
             .filter(e -> e instanceof PlayerEntity && e != mc.player)
             .filter(e -> mc.player.distanceTo(e) <= targetRange.get())
-            .filter(e -> e.getY() < mc.player.getY()) // 自分より下にいる
+            .filter(e -> e.getY() < mc.player.getY())
             .filter(this::isRoughlyBelow)
             .sorted(Comparator.comparingDouble(e -> mc.player.distanceTo((Entity) e)))
             .collect(Collectors.toList());
@@ -163,7 +147,6 @@ public class ElytraMaceAuto extends Module {
         return candidates.isEmpty() ? null : candidates.get(0);
     }
 
-    // 水平方向の角度が、ほぼ真下(自分の真下)かどうか
     private boolean isRoughlyBelow(Entity e) {
         double dx = e.getX() - mc.player.getX();
         double dz = e.getZ() - mc.player.getZ();
@@ -198,7 +181,7 @@ public class ElytraMaceAuto extends Module {
         FindItemResult result = InvUtils.findInHotbar(Items.FIREWORK_ROCKET);
         if (!result.found()) return;
 
-        int prevSlot = mc.player.getInventory().selectedSlot;
+        int prevSlot = mc.player.getInventory().getSelectedSlot();
         InvUtils.swap(result.slot(), false);
         mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
         InvUtils.swap(prevSlot, false);
