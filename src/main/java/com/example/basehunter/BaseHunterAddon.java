@@ -21,6 +21,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new MaceCombo());
         Modules.get().add(new ElytraMaceAuto());
         Modules.get().add(new WindMace());
+        Modules.get().add(new ShieldBreaker());
     }
 
     @Override
@@ -31,6 +32,5 @@ public class BaseHunterAddon extends MeteorAddon {
     @Override
     public String getPackage() {
         return "com.example.basehunter";
-        Modules.get().add(new ShieldBreaker());
     }
 }
