@@ -22,11 +22,12 @@ public class ElytraMaceAuto extends Module {
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgDive = settings.createGroup("Dive");
     private final SettingGroup sgRecover = settings.createGroup("Recover");
+    private final SettingGroup sgNatural = settings.createGroup("Natural");
 
     private final Setting<Double> targetRange = sgGeneral.add(new DoubleSetting.Builder()
         .name("target-range")
         .description("この距離以内に、相手が真下にいたら、ダイブを始める。")
-        .defaultValue(20.0).min(2).sliderMax(60).build());
+        .defaultValue(13.0).min(2).sliderMax(60).build());
 
     private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder()
         .name("chat-notify").defaultValue(true).build());
@@ -34,12 +35,12 @@ public class ElytraMaceAuto extends Module {
     private final Setting<Double> diveAngleTolerance = sgDive.add(new DoubleSetting.Builder()
         .name("angle-tolerance")
         .description("相手が、自分の真下(この角度以内)にいたら、ダイブを始める。")
-        .defaultValue(15.0).min(1).sliderMax(60).build());
+        .defaultValue(9.0).min(1).sliderMax(60).build());
 
     private final Setting<Double> hitRange = sgDive.add(new DoubleSetting.Builder()
         .name("hit-range")
         .description("この距離まで近づいたら、メイスで殴る。")
-        .defaultValue(4.0).min(1).sliderMax(10).build());
+        .defaultValue(3.0).min(1).sliderMax(10).build());
 
     private final Setting<Boolean> autoRecover = sgRecover.add(new BoolSetting.Builder()
         .name("auto-recover")
@@ -49,10 +50,28 @@ public class ElytraMaceAuto extends Module {
     private final Setting<Double> minHeightAboveGround = sgRecover.add(new DoubleSetting.Builder()
         .name("min-height-above-ground")
         .description("この高さを切ったら、強制的にロケット花火を使う(地面への激突防止)。")
-        .defaultValue(8.0).min(2).sliderMax(30).build());
+        .defaultValue(11.0).min(2).sliderMax(30).build());
 
-    private enum State { IDLE, DIVING, RECOVERING }
+    // ---- Natural(自然な動きにするための設定) ----
+    private final Setting<Double> diveChance = sgNatural.add(new DoubleSetting.Builder()
+        .name("dive-chance")
+        .description("条件が揃ったとき、実際にダイブを始める確率(1.0で、必ず始める)。")
+        .defaultValue(0.85).min(0.1).sliderMax(1.0).build());
+
+    private final Setting<Integer> reactionDelayMin = sgNatural.add(new IntSetting.Builder()
+        .name("reaction-delay-min-ms")
+        .description("条件が揃ってから、ダイブを始めるまでの、最短の遅延(ミリ秒)。")
+        .defaultValue(100).min(0).sliderMax(1000).build());
+
+    private final Setting<Integer> reactionDelayMax = sgNatural.add(new IntSetting.Builder()
+        .name("reaction-delay-max-ms")
+        .description("条件が揃ってから、ダイブを始めるまでの、最長の遅延(ミリ秒)。")
+        .defaultValue(350).min(0).sliderMax(1500).build());
+
+    private enum State { IDLE, PENDING, DIVING, RECOVERING }
     private State state = State.IDLE;
+    private long pendingSince = 0;
+    private long pendingDelay = 0;
 
     public ElytraMaceAuto() {
         super(BaseHunterAddon.CATEGORY, "elytra-mace-auto",
@@ -70,6 +89,7 @@ public class ElytraMaceAuto extends Module {
 
         switch (state) {
             case IDLE -> tickIdle();
+            case PENDING -> tickPending();
             case DIVING -> tickDiving();
             case RECOVERING -> tickRecovering();
         }
@@ -81,9 +101,30 @@ public class ElytraMaceAuto extends Module {
         Entity target = findTargetBelow();
         if (target == null) return;
 
-        state = State.DIVING;
-        if (notify.get()) {
-            ChatUtils.info("ElytraMaceAuto: ダイブ開始 -> %s", target.getName().getString());
+        // 確率で、そもそも反応しないことがある(人間らしい、見逃し・迷い)
+        if (Math.random() > diveChance.get()) return;
+
+        // 反応遅延を、ランダムに決める
+        int min = reactionDelayMin.get();
+        int max = Math.max(min, reactionDelayMax.get());
+        pendingDelay = min + (long) (Math.random() * (max - min));
+        pendingSince = System.currentTimeMillis();
+        state = State.PENDING;
+    }
+
+    private void tickPending() {
+        // 遅延の間に、対象を見失ったら、やめる
+        Entity target = findTargetBelow();
+        if (target == null || !isGliding()) {
+            state = State.IDLE;
+            return;
+        }
+
+        if (System.currentTimeMillis() - pendingSince >= pendingDelay) {
+            state = State.DIVING;
+            if (notify.get()) {
+                ChatUtils.info("ElytraMaceAuto: ダイブ開始 -> %s", target.getName().getString());
+            }
         }
     }
 
