@@ -11,10 +11,11 @@ import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 
 import net.minecraft.item.Items;
+import net.minecraft.item.ItemStack;
 
 public class BaseHunterAddon extends MeteorAddon {
     public static final Category CATEGORY =
-        new Category("BaseHunter", Items.DIAMOND);
+        new Category("BaseHunter", new ItemStack(Items.DIAMOND));
 
     @Override
     public void onInitialize() {
