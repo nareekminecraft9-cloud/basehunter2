@@ -35,7 +35,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new ScaffoldPlus());
         Modules.get().add(new StepPlus());
         Modules.get().add(new SprintPlus());
-        Modules.get().add((new CrystalAuraPlus.java));
-        Modules.get().add(new AnchorAuraPlus.java());
+        Modules.get().add(new CrystalAuraPlus());
+        Modules.get().add(new AnchorAuraPlus());
     }
 }
