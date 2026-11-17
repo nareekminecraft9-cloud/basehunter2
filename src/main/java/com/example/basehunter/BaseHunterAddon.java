@@ -1,9 +1,7 @@
 
 package com.example.basehunter;
 
-import com.example.basehunter.modules.ScaffoldPlus;
-import com.example.basehunter.modules.StepPlus;
-import com.example.basehunter.modules.SprintPlus;
+import com.example.basehunter.modules.*;
 
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Category;
@@ -24,9 +22,17 @@ public class BaseHunterAddon extends MeteorAddon {
     public void onInitialize() {
         Modules modules = Modules.get();
 
-        modules.add(new ScaffoldPlus());
-        modules.add(new StepPlus());
+        modules.add(new AimAssist());
+        modules.add(new AmethystESP());
+        modules.add(new AnchorAuraPlus());
+        modules.add(new BaseChunkFinder());
+        modules.add(new CrystalAuraPlus());
+        modules.add(new MaceCombo());
+        modules.add(new ShieldBreaker());
+        modules.add(new SoundESP());
         modules.add(new SprintPlus());
+        modules.add(new StepPlus());
+        modules.add(new WindMace());
     }
 
     @Override
