@@ -32,5 +32,10 @@ public class BaseHunterAddon extends MeteorAddon {
     @Override
     public String getPackage() {
         return "com.example.basehunter";
+        Modules.get().add(new ScaffoldPlus());
+        Modules.get().add(new StepPlus());
+        Modules.get().add(new SprintPlus());
+        Modules.get().add((new CrystalAuraPlus.java));
+        Modules.get().add(new AnchorAuraPlus.java());
     }
 }
