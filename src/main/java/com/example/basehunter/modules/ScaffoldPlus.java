@@ -1,3 +1,4 @@
+
 package com.example.basehunter.modules;
 
 import com.example.basehunter.BaseHunterAddon;
@@ -7,7 +8,6 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.block.Block;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.Hand;
@@ -21,25 +21,26 @@ public class ScaffoldPlus extends Module {
 
     private final Setting<Boolean> rotate = sg.add(new BoolSetting.Builder()
         .name("rotate")
-        .description("置くとき、下を、向くようにする。")
+        .description("ブロック設置時に下を向く")
         .defaultValue(true).build());
 
     private final Setting<Boolean> swing = sg.add(new BoolSetting.Builder()
         .name("swing")
-        .description("手を振る、モーションを、出す。")
+        .description("設置時に手を振る")
         .defaultValue(true).build());
 
     public ScaffoldPlus() {
         super(BaseHunterAddon.CATEGORY, "scaffold-plus",
-            "自動で、足元に、ブロックを、置きながら、歩く。");
+            "足元に自動でブロックを設置する");
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
+
         if (!mc.player.getAbilities().flying && mc.player.isOnGround()) {
-            // 足元の、1つ下が、空気なら、置く
             BlockPos below = mc.player.getBlockPos().down();
+
             if (mc.world.getBlockState(below).isAir()) {
                 placeBlockBelow(below);
             }
@@ -51,15 +52,29 @@ public class ScaffoldPlus extends Module {
         if (!result.found()) return;
 
         int prevSlot = mc.player.getInventory().getSelectedSlot();
+
         InvUtils.swap(result.slot(), false);
 
         BlockPos supportPos = below.down();
-        BlockHitResult hit = new BlockHitResult(
-            new Vec3d(below.getX() + 0.5, below.getY() + 1, below.getZ() + 0.5),
-            Direction.UP, supportPos, false);
 
-        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit);
-        if (swing.get()) mc.player.swingHand(Hand.MAIN_HAND);
+        BlockHitResult hit = new BlockHitResult(
+            new Vec3d(
+                supportPos.getX() + 0.5,
+                supportPos.getY() + 1,
+                supportPos.getZ() + 0.5
+            ),
+            Direction.UP,
+            supportPos,
+            false
+        );
+
+        mc.interactionManager.interactBlock(
+            mc.player, Hand.MAIN_HAND, hit
+        );
+
+        if (swing.get()) {
+            mc.player.swingHand(Hand.MAIN_HAND);
+        }
 
         InvUtils.swap(prevSlot, false);
     }
@@ -67,10 +82,12 @@ public class ScaffoldPlus extends Module {
     private FindItemResult findPlaceableBlock() {
         for (int i = 0; i < 9; i++) {
             ItemStack stack = mc.player.getInventory().getStack(i);
+
             if (stack.getItem() instanceof BlockItem) {
-                return new FindItemResult(stack.getItem(), i, stack.getCount());
+                return new FindItemResult(i, stack.getCount());
             }
         }
-        return new FindItemResult(null, -1, 0);
+
+        return new FindItemResult(-1, 0);
     }
 }
