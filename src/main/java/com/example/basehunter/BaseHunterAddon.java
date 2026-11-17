@@ -9,18 +9,24 @@ import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 
+import net.minecraft.item.Items;
+
 public class BaseHunterAddon extends MeteorAddon {
-    public static final Category CATEGORY = new Category("BaseHunter");
+    public static final Category CATEGORY =
+        new Category("BaseHunter", Items.COMPASS.getDefaultStack());
+
+    @Override
+    public void onRegisterCategories() {
+        Modules.registerCategory(CATEGORY);
+    }
 
     @Override
     public void onInitialize() {
-        // カテゴリーを先に登録する
-        Modules.registerCategory(CATEGORY);
+        Modules modules = Modules.get();
 
-        // モジュールを登録する
-        Modules.get().add(new ScaffoldPlus());
-        Modules.get().add(new StepPlus());
-        Modules.get().add(new SprintPlus());
+        modules.add(new ScaffoldPlus());
+        modules.add(new StepPlus());
+        modules.add(new SprintPlus());
     }
 
     @Override
