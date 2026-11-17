@@ -19,11 +19,6 @@ import net.minecraft.util.math.Vec3d;
 public class ScaffoldPlus extends Module {
     private final SettingGroup sg = settings.getDefaultGroup();
 
-    private final Setting<Boolean> rotate = sg.add(new BoolSetting.Builder()
-        .name("rotate")
-        .description("ブロック設置時に下を向く")
-        .defaultValue(true).build());
-
     private final Setting<Boolean> swing = sg.add(new BoolSetting.Builder()
         .name("swing")
         .description("設置時に手を振る")
@@ -37,13 +32,12 @@ public class ScaffoldPlus extends Module {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
+        if (mc.player.getAbilities().flying) return;
 
-        if (!mc.player.getAbilities().flying && mc.player.isOnGround()) {
-            BlockPos below = mc.player.getBlockPos().down();
+        BlockPos below = mc.player.getBlockPos().down();
 
-            if (mc.world.getBlockState(below).isAir()) {
-                placeBlockBelow(below);
-            }
+        if (mc.world.getBlockState(below).isAir()) {
+            placeBlockBelow(below);
         }
     }
 
@@ -69,7 +63,9 @@ public class ScaffoldPlus extends Module {
         );
 
         mc.interactionManager.interactBlock(
-            mc.player, Hand.MAIN_HAND, hit
+            mc.player,
+            Hand.MAIN_HAND,
+            hit
         );
 
         if (swing.get()) {
