@@ -38,6 +38,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new AutoTotemPlus());
         Modules.get().add(new HoleFillPlus());
         Modules.get().add(new AutoDig());
+        Modules.get().add(new PlayerTraffic());
     }
 
     @Override
