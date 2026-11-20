@@ -79,7 +79,6 @@ public class SoundESP extends Module {
     private final Setting<SettingColor> villagerLine = sgVillager.add(new ColorSetting.Builder()
         .name("villager-line-color").defaultValue(new SettingColor(0, 255, 100, 255)).build());
 
-    // ---- Memory(記憶モード) ----
     private final Setting<Boolean> memoryMode = sgMemory.add(new BoolSetting.Builder()
         .name("memory-mode")
         .description("一度、聞いた、音の、場所を、消さずに、ずっと、覚えておく。")
@@ -87,16 +86,14 @@ public class SoundESP extends Module {
 
     private final Setting<Integer> mergeDistance = sgMemory.add(new IntSetting.Builder()
         .name("merge-distance")
-        .description("この距離以内の、記録は、1つに、まとめる(件数が、増えすぎないように)。")
+        .description("この距離以内の、記録は、1つに、まとめる。")
         .defaultValue(3).min(1).sliderMax(16).build());
 
     private enum Kind { BASE, VILLAGER, CUSTOM }
 
-    // 一時的な、表示用(記憶モード、OFFのとき)
     private record Mark(double x, double y, double z, long time, String id, Kind kind) {}
     private final List<Mark> marks = new CopyOnWriteArrayList<>();
 
-    // 記憶用(記憶モード、ON時):場所ごとに、聞いた回数を、記録
     private record MemoryPoint(double x, double y, double z, Kind kind, int count) {}
     private final Map<String, MemoryPoint> memory = new ConcurrentHashMap<>();
 
@@ -108,7 +105,6 @@ public class SoundESP extends Module {
     @Override
     public void onDeactivate() {
         marks.clear();
-        // memoryは、OFFにしても、消さない(次に、ONにしたとき、続きから)
     }
 
     @EventHandler
@@ -157,7 +153,7 @@ public class SoundESP extends Module {
         }
         if (kind == null) return;
 
-        double dist = mc.player.getPos().distanceTo(new Vec3d(x, y, z));
+        double dist = mc.player.getEyePos().distanceTo(new Vec3d(x, y, z));
         if (dist < minDistance.get()) return;
 
         if (memoryMode.get()) {
@@ -171,7 +167,6 @@ public class SoundESP extends Module {
         }
     }
 
-    // 近くの、既存の記録に、まとめるか、新しく、記録する
     private void recordMemory(double x, double y, double z, Kind kind) {
         int gridX = (int) (x / mergeDistance.get());
         int gridZ = (int) (z / mergeDistance.get());
@@ -196,7 +191,6 @@ public class SoundESP extends Module {
             for (MemoryPoint p : memory.values()) {
                 SettingColor side = p.kind() == Kind.VILLAGER ? villagerSide.get() : baseSide.get();
                 SettingColor line = p.kind() == Kind.VILLAGER ? villagerLine.get() : baseLine.get();
-                // 回数が多いほど、大きく、表示する
                 double size = Math.min(1.5, 0.3 + p.count() * 0.1);
                 event.renderer.box(p.x() - size, p.y() - size, p.z() - size,
                     p.x() + size, p.y() + size, p.z() + size, side, line, ShapeMode.Both, 0);
@@ -204,7 +198,6 @@ public class SoundESP extends Module {
         }
     }
 
-    // 外部(PlayerTraffic)から、記憶データを、読み取れるようにする
     public Map<String, MemoryPoint> getMemory() {
         return memory;
     }
