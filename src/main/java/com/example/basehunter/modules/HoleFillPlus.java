@@ -7,7 +7,6 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.block.Block;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -50,16 +49,14 @@ public class HoleFillPlus extends Module {
 
         BlockPos playerPos = mc.player.getBlockPos();
 
-        // 最優先:足元(落下対策)
         if (fillBelow.get() && prioritizeBelow.get()) {
             BlockPos below = playerPos.down();
             if (mc.world.getBlockState(below).isAir()) {
                 tryPlace(below);
-                return; // 1tickに、1個までにし、不自然な、連続設置を、防ぐ
+                return;
             }
         }
 
-        // 周囲の、穴を、確認
         int r = radius.get();
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
@@ -67,7 +64,6 @@ public class HoleFillPlus extends Module {
 
                 BlockPos checkBelow = playerPos.add(dx, -1, dz);
                 if (mc.world.getBlockState(checkBelow).isAir()) {
-                    // 自分が、立っている場所の、周囲だけ(落ちる危険がある場所)
                     if (isAdjacentToStandable(checkBelow)) {
                         tryPlace(checkBelow);
                         return;
@@ -77,7 +73,6 @@ public class HoleFillPlus extends Module {
         }
     }
 
-    // 隣に、自分が、立てる、足場があるかを、確認(無関係な、遠くの穴を、埋めないため)
     private boolean isAdjacentToStandable(BlockPos pos) {
         BlockPos[] neighbors = {pos.north(), pos.south(), pos.east(), pos.west()};
         for (BlockPos n : neighbors) {
@@ -117,7 +112,6 @@ public class HoleFillPlus extends Module {
         return null;
     }
 
-    // ホットバーの、どこかにある、置けるブロックを、探す(黒曜石を、優先)
     private FindItemResult findFillerBlock() {
         FindItemResult obsidian = InvUtils.findInHotbar(Items.OBSIDIAN);
         if (obsidian.found()) return obsidian;
@@ -125,9 +119,9 @@ public class HoleFillPlus extends Module {
         for (int i = 0; i < 9; i++) {
             var stack = mc.player.getInventory().getStack(i);
             if (stack.getItem() instanceof net.minecraft.item.BlockItem) {
-                return new FindItemResult(stack.getItem(), i, stack.getCount());
+                return new FindItemResult(i, stack.getCount());
             }
         }
-        return new FindItemResult(null, -1, 0);
+        return new FindItemResult(-1, 0);
     }
 }
