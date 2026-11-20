@@ -9,7 +9,6 @@ import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
@@ -42,7 +41,6 @@ public class AnchorAuraPlus extends Module {
         .name("rotate").description("設置・攻撃前に、その方向を、向く。")
         .defaultValue(true).build());
 
-    // ---- AutoObsidian ----
     private final Setting<Boolean> autoObsidian = sgObsidian.add(new BoolSetting.Builder()
         .name("auto-obsidian")
         .description("足場が、なければ、黒曜石を、自動で、設置する。")
@@ -52,7 +50,6 @@ public class AnchorAuraPlus extends Module {
         .name("min-obsidian-in-inventory")
         .defaultValue(4).min(0).sliderMax(20).build());
 
-    // ---- Safety(本物の爆発計算を使用) ----
     private final Setting<Boolean> safeOnly = sgSafe.add(new BoolSetting.Builder()
         .name("safe-only")
         .description("自分への、推定ダメージが、max-self-damageを、超える場合、絶対に、使わない。")
@@ -66,7 +63,6 @@ public class AnchorAuraPlus extends Module {
         .name("max-self-damage")
         .defaultValue(2.0).min(0.1).sliderMax(20).build());
 
-    // ---- Multi-Place ----
     private final Setting<Integer> placesPerActivation = sgMulti.add(new IntSetting.Builder()
         .name("places-per-activation")
         .defaultValue(4).min(1).sliderMax(10).build());
@@ -75,7 +71,6 @@ public class AnchorAuraPlus extends Module {
         .name("place-delay-ticks")
         .defaultValue(2).min(1).sliderMax(10).build());
 
-    // ---- Charging(グロウストーンでの、自動充填) ----
     private final Setting<Boolean> autoCharge = sgCharge.add(new BoolSetting.Builder()
         .name("auto-charge")
         .description("設置した、アンカーを、自動で、グロウストーンで、充填する。")
@@ -136,6 +131,10 @@ public class AnchorAuraPlus extends Module {
         BlockPos spot = findPlacementSpot(target);
         if (spot == null) return;
 
+        if (safeOnly.get() && !estimateDamageOk(spot, target)) {
+            return;
+        }
+
         if (!placeAnchor(spot)) return;
 
         activeAnchor = spot;
@@ -165,9 +164,7 @@ public class AnchorAuraPlus extends Module {
             return;
         }
 
-        // 爆発前に、本物の計算で、最終チェック
         if (!estimateDamageOk(activeAnchor, target)) {
-            // 安全でなければ、爆発させず、破棄して、次へ
             activeAnchor = null;
             phase = Phase.PLACE;
             return;
@@ -217,7 +214,7 @@ public class AnchorAuraPlus extends Module {
             Block belowBlock = mc.world.getBlockState(below).getBlock();
 
             if (belowBlock.getHardness() >= 1.0f && belowBlock != Blocks.AIR) {
-                return spot; // 既存の、しっかりしたブロックの上
+                return spot;
             }
 
             if (autoObsidian.get() && mc.world.getBlockState(below).isAir()) {
@@ -232,7 +229,7 @@ public class AnchorAuraPlus extends Module {
     }
 
     private boolean withinReach(BlockPos pos) {
-        return mc.player.distanceTo(new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5))
+        return mc.player.getEyePos().distanceTo(new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5))
             <= range.get() + 1.5;
     }
 
@@ -246,9 +243,6 @@ public class AnchorAuraPlus extends Module {
         return total;
     }
 
-    // ---- 本物に近い、爆発ダメージの、レイキャスト計算 ----
-    // Minecraft公式のExplosion.getExposure()の考え方を、簡易再現する。
-    // 相手の、当たり判定の、複数の点から、爆発地点への、見通しの、遮蔽を、確認する。
     private boolean estimateDamageOk(BlockPos anchorPos, Entity target) {
         Vec3d explosionPos = new Vec3d(anchorPos.getX() + 0.5, anchorPos.getY() + 1.0, anchorPos.getZ() + 0.5);
 
@@ -261,11 +255,7 @@ public class AnchorAuraPlus extends Module {
 
     private double calculateDamage(Vec3d explosionPos, Entity entity) {
         var box = entity.getBoundingBox();
-        double dx = box.maxX - box.minX;
-        double dy = box.maxY - box.minY;
-        double dz = box.maxZ - box.minZ;
 
-        // 当たり判定の、7つの点(中心+6面の中点)から、見通しを、確認する簡易版
         Vec3d[] points = {
             new Vec3d((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2),
             new Vec3d(box.minX, box.minY, box.minZ),
@@ -286,15 +276,13 @@ public class AnchorAuraPlus extends Module {
         double distance = explosionPos.distanceTo(new Vec3d(
             (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2));
 
-        double power = 6.0; // エンドクリスタル・アンカー爆発相当
+        double power = 6.0;
         double impact = (1.0 - Math.min(1.0, distance / (power * 2.0)));
         impact = Math.max(0, impact) * exposure;
 
-        // 本物の、計算式に、近い、係数(簡易)
         return impact * impact * 7.0 * power + impact * 2.0;
     }
 
-    // 爆発地点から、対象の点まで、ブロックに、遮られていないかを、確認する
     private boolean hasLineOfSight(Vec3d from, Vec3d to) {
         var hit = mc.world.raycast(new net.minecraft.world.RaycastContext(
             from, to,
