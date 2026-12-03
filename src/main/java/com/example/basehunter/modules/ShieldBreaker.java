@@ -14,6 +14,9 @@ import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 import net.minecraft.item.ShieldItem;
 import net.minecraft.util.Hand;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 
 import java.util.Comparator;
 import java.util.List;
@@ -33,9 +36,14 @@ public class ShieldBreaker extends Module {
         .description("この距離まで近づいたら、盾を、攻撃する。")
         .defaultValue(3.0).min(1).sliderMax(6).build());
 
+    private final Setting<Boolean> requireLineOfSight = sg.add(new BoolSetting.Builder()
+        .name("require-line-of-sight")
+        .description("壁に遮られている相手は、攻撃しない。")
+        .defaultValue(true).build());
+
     private final Setting<Boolean> switchBack = sg.add(new BoolSetting.Builder()
         .name("switch-back-to-mace")
-        .description("盾を壊した後、自動で、メイスに戻す。")
+        .description("相手が盾を下げたら、自動で、メイスに戻す。")
         .defaultValue(true).build());
 
     private final Setting<Boolean> notify = sg.add(new BoolSetting.Builder()
@@ -86,13 +94,13 @@ public class ShieldBreaker extends Module {
         }
     }
 
-    // 近くで、盾を構えている、一番近いプレイヤーを探す
     private PlayerEntity findShieldingPlayer() {
         List<PlayerEntity> candidates = StreamSupport.stream(mc.world.getEntities().spliterator(), false)
             .filter(e -> e instanceof PlayerEntity && e != mc.player)
             .map(e -> (PlayerEntity) e)
             .filter(p -> mc.player.distanceTo(p) <= range.get())
             .filter(this::isUsingShield)
+            .filter(p -> !requireLineOfSight.get() || hasLineOfSight(p))
             .sorted(Comparator.comparingDouble(p -> mc.player.distanceTo((Entity) p)))
             .collect(Collectors.toList());
 
@@ -103,6 +111,15 @@ public class ShieldBreaker extends Module {
         if (!p.isUsingItem()) return false;
         Item item = p.getActiveItem().getItem();
         return item instanceof ShieldItem;
+    }
+
+    // レイキャストで、本当に、見えているか確認する(壁越しに攻撃しない)
+    private boolean hasLineOfSight(PlayerEntity p) {
+        Vec3d from = mc.player.getEyePos();
+        Vec3d to = p.getBoundingBox().getCenter();
+        var hit = mc.world.raycast(new RaycastContext(
+            from, to, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
+        return hit == null || hit.getType() == HitResult.Type.MISS;
     }
 
     private void switchToAxe() {
