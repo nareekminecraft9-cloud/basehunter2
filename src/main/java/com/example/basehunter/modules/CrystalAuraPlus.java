@@ -43,7 +43,6 @@ public class CrystalAuraPlus extends Module {
 
     private final Setting<Integer> minObsidianInInv = sgObsidian.add(new IntSetting.Builder()
         .name("min-obsidian-in-inventory")
-        .description("これ以下の、在庫になったら、黒曜石の設置を、止める。")
         .defaultValue(4).min(0).sliderMax(20).build());
 
     private final Setting<Integer> placesPerActivation = sgMulti.add(new IntSetting.Builder()
@@ -52,7 +51,8 @@ public class CrystalAuraPlus extends Module {
 
     private final Setting<Integer> placeDelayTicks = sgMulti.add(new IntSetting.Builder()
         .name("place-delay-ticks")
-        .defaultValue(2).min(1).sliderMax(10).build());
+        .description("1個、置くごとの、待ち時間(tick)。速さを、優先するなら、1。")
+        .defaultValue(1).min(1).sliderMax(10).build());
 
     private final Setting<Double> minDamage = sgSafety.add(new DoubleSetting.Builder()
         .name("min-damage").defaultValue(6.0).min(1).sliderMax(30).build());
@@ -65,7 +65,7 @@ public class CrystalAuraPlus extends Module {
 
     public CrystalAuraPlus() {
         super(BaseHunterAddon.CATEGORY, "crystal-aura-plus",
-            "必要なら、自動で、黒曜石を、設置し、その上に、クリスタルを、連続で、設置する。");
+            "本物の爆発計算で、自動で黒曜石を設置し、クリスタルを連続で設置する。");
     }
 
     @Override
@@ -194,24 +194,54 @@ public class CrystalAuraPlus extends Module {
         return total;
     }
 
+    // ---- 本物の爆発計算(レイキャストで、遮蔽を確認する) ----
     private boolean estimateDamageOk(BlockPos spot, Entity target) {
         Vec3d explosionPos = new Vec3d(spot.getX() + 0.5, spot.getY() + 1, spot.getZ() + 0.5);
 
-        double distToSelf = mc.player.getEyePos().distanceTo(explosionPos);
-        double distToTarget = target.getEyePos().distanceTo(explosionPos);
+        double selfDmg = calculateDamage(explosionPos, mc.player);
+        double targetDmg = calculateDamage(explosionPos, target);
 
-        double estSelfDmg = explosionDamageEstimate(distToSelf);
-        double estTargetDmg = explosionDamageEstimate(distToTarget);
-
-        return estTargetDmg >= minDamage.get() && estSelfDmg <= maxSelfDamage.get();
+        return targetDmg >= minDamage.get() && selfDmg <= maxSelfDamage.get();
     }
 
-    private double explosionDamageEstimate(double distance) {
+    private double calculateDamage(Vec3d explosionPos, Entity entity) {
+        var box = entity.getBoundingBox();
+
+        Vec3d[] points = {
+            new Vec3d((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2),
+            new Vec3d(box.minX, box.minY, box.minZ),
+            new Vec3d(box.minX, box.minY, box.maxZ),
+            new Vec3d(box.minX, box.maxY, box.minZ),
+            new Vec3d(box.minX, box.maxY, box.maxZ),
+            new Vec3d(box.maxX, box.minY, box.minZ),
+            new Vec3d(box.maxX, box.maxY, box.maxZ)
+        };
+
+        int visible = 0;
+        for (Vec3d p : points) {
+            if (hasLineOfSight(explosionPos, p)) visible++;
+        }
+
+        double exposure = (double) visible / points.length;
+
+        double distance = explosionPos.distanceTo(new Vec3d(
+            (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2));
+
         double power = 6.0;
-        double d = Math.max(distance, 0.1);
-        double impact = (1.0 - (d / (power * 2)));
-        impact = Math.max(0, impact);
-        return impact * power * 7.0;
+        double impact = (1.0 - Math.min(1.0, distance / (power * 2.0)));
+        impact = Math.max(0, impact) * exposure;
+
+        return impact * impact * 7.0 * power + impact * 2.0;
+    }
+
+    private boolean hasLineOfSight(Vec3d from, Vec3d to) {
+        var hit = mc.world.raycast(new net.minecraft.world.RaycastContext(
+            from, to,
+            net.minecraft.world.RaycastContext.ShapeType.COLLIDER,
+            net.minecraft.world.RaycastContext.FluidHandling.NONE,
+            mc.player));
+        return hit == null || hit.getType() == net.minecraft.util.hit.HitResult.Type.MISS
+            || hit.getPos().distanceTo(from) >= from.distanceTo(to) - 0.1;
     }
 
     private void placeObsidian(BlockPos pos) {
