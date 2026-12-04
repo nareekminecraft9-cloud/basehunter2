@@ -42,6 +42,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new BuriedTreasureFinder());
         Modules.get().add(new ScaffoldPlus());
         Modules.get().add(new AutoDodge());
+        Modules.get().add(new AutoArmorPlus());
     }
 
     @Override
