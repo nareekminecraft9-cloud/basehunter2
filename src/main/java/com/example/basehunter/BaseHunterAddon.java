@@ -44,6 +44,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new AutoDodge());
         Modules.get().add(new TrapPlus());
         Modules.get().add(new AutoPearl());
+        Modules.get().add(new CombatCoordinator());
     }
 
     @Override
