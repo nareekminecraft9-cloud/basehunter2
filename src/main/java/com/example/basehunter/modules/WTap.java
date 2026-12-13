@@ -1,3 +1,4 @@
+
 package com.example.basehunter.modules;
 
 import com.example.basehunter.BaseHunterAddon;
@@ -30,7 +31,7 @@ public class WTap extends Module {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null) return;
-        if (!mc.options.forwardKey.isPressed()) return; // 自分で、Wを、押しているときだけ、動作
+        if (!mc.options.forwardKey.isPressed()) return;
 
         tickCounter++;
 
@@ -48,7 +49,7 @@ public class WTap extends Module {
     @Override
     public void onDeactivate() {
         if (mc.options != null) {
-            mc.options.forwardKey.setPressed(mc.player != null && mc.player.input.movementForward > 0);
+            mc.options.forwardKey.setPressed(mc.options.forwardKey.isPressed());
         }
     }
 }
