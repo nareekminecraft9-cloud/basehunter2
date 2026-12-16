@@ -47,6 +47,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new CombatCoordinator());
         Modules.get().add(new HitCrystalModule());
         Modules.get().add(new WTap());
+        Modules.get().add(new DeepslateOrientationESP());
     }
 
     @Override
