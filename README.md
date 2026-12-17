@@ -1,140 +1,83 @@
-# Meteor Addon Template
+# BaseHunter
 
-A template to allow easy usage of the Meteor Addon API.
+BaseHunter is an addon for [Meteor Client](https://meteorclient.com/) on Fabric. It adds combat, movement, utility, and world-information modules.
 
-### How to use
+> **Notice:** Some modules automate combat or provide information not normally visible in-game. Use the addon only where permitted, and follow each server's rules.
 
-#### Use GitHub Template (Recommended)
+## Requirements
 
-- Click the green `Use this template` button in the top right corner of this page.  
-  This will create a new repository with this template and a clean history.
+- Minecraft **1.21.11**
+- Java **21**
+- Fabric Loader
+- Meteor Client for Minecraft 1.21.11
 
-#### Clone Manually
+## Modules
 
-- Alternatively, clone this repository using these commands for a clean history:
-  ```bash
-  git clone --depth 1 https://github.com/MeteorDevelopment/meteor-addon-template your-addon-name
-  cd your-addon-name
-  rm -rf .git
-  git init
-  git add .
-  git commit -m "Initial commit from template"
-  ```
+Modules are disabled by default and can be enabled individually in Meteor Client.
 
-#### Development
+| Area | Modules |
+| --- | --- |
+| Combat | Aim Assist, Anchor Aura Plus, Auto Dodge, Auto Pearl, Auto Totem Plus, Combat Coordinator, Crystal Aura Plus, Elytra Mace Auto, Hit Crystal, Hole Fill Plus, Kill Aura Plus, Mace Combo, Shield Breaker, Surround Plus, Trap Plus, W-Tap, Wind Mace |
+| Movement and utility | Auto Dig, Scaffold Plus, Sprint Plus, Step Plus |
+| ESP and discovery | Amethyst ESP, Base Chunk Finder, Buried Treasure Finder, Deepslate Orientation ESP, Player Traffic, Sound ESP |
 
-- Use this template to add custom modules, commands, HUDs, and other features to Meteor Client.
-- To test, run the `Minecraft Client` configuration in your IDE.
-  This will start a Minecraft client with the Meteor Client mod and your addon loaded.
-- To build, run the gradle `build` task. This will create a JAR file in the `build/libs` folder.
-    - Move the JAR file to the `mods` folder of your Minecraft installation, alongside the Meteor Client mod and run the
-      game.
+## Build
 
-### Updating to newer Minecraft versions
+Use Java 21 and the included Gradle wrapper:
 
-To update this template to a newer Minecraft version, follow these steps:
-
-1. Ensure a Meteor Client snapshot is available for the new Minecraft version.
-2. Update `gradle/libs.versions.toml` (the versions catalog):
-    - Set the version entries to the new versions. Common keys to update are:
-        - `versions.minecraft` - Minecraft version
-        - `versions.yarn-mappings` - Yarn mappings
-        - `versions.fabric-loader` - Fabric loader version
-        - `versions.meteor` - Meteor Client snapshot version
-    - If your addon depends on other libraries listed under the `[libraries]` section, update their versions there as
-      needed.
-    - After editing, refresh Gradle dependencies and rebuild your project in the IDE.
-3. Update Loom:
-    - Change the `loom` version in `gradle/libs.versions.toml` (the `versions.loom` entry) to the latest version
-      compatible with the new Minecraft version.
-4. Update the Gradle wrapper:
-    - Run the wrapper update command for your platform. Examples:
-      - Unix / macOS / Windows (Powershell): `./gradlew wrapper --gradle-version <version> && ./gradlew wrapper`
-      - Windows (cmd.exe): `gradlew.bat wrapper --gradle-version <version> && gradlew.bat wrapper`
-    - This updates and regenerates the Gradle Wrapper scripts (`gradlew`, `gradlew.bat`, etc.) for the specified version.
-5. Update your source code:
-    - Adjust for Minecraft or Yarn mapping changes: method names, imports, mixins, etc.
-    - Check for Meteor Client API changes that may affect your addon by comparing against the
-      [master branch](https://github.com/MeteorDevelopment/meteor-client/tree/master).
-6. Build and test:
-    - Run the gradle `build` task.
-    - Confirm the build succeeds and your addon works with the new Minecraft version.
-
-### Project structure
-
-```text
-.
-│── .github
-│   ╰── workflows
-│       │── dev_build.yml
-│       ╰── pull_request.yml
-│── gradle
-│   │── libs.versions.toml
-│   ╰── wrapper
-│       │── gradle-wrapper.jar
-│       ╰── gradle-wrapper.properties
-│── src
-│   ╰── main
-│       │── java
-│       │   ╰── com
-│       │       ╰── example
-│       │           ╰── addon
-│       │               │── commands
-│       │               │   ╰── CommandExample
-│       │               │── hud
-│       │               │   ╰── HudExample
-│       │               │── modules
-│       │               │   ╰── ModuleExample
-│       │               ╰── AddonTemplate
-│       ╰── resources
-│           │── assets
-│           │   ╰── template
-│           │       ╰── icon.png
-│           │── addon-template.mixins.json
-│           ╰── fabric.mod.json
-│── .editorconfig
-│── .gitignore
-│── build.gradle.kts
-│── gradle.properties
-│── gradlew
-│── gradlew.bat
-│── LICENSE
-│── README.md
-╰── settings.gradle.kts
+```bash
+./gradlew build
 ```
 
-This is the default project structure. Each folder/file has a specific purpose.  
-Here is a brief explanation of the ones you might need to modify:
+On Windows:
 
-- `.github/workflows`: Contains the GitHub Actions configuration files.
-- `gradle`: Contains the Gradle wrapper files and the versions catalog.  
-  - `libs.versions.toml`: Defines version numbers for Minecraft, Loom, Meteor, and other dependencies.
-  - `wrapper`: Contains the Gradle wrapper executable files.  
-    To update the Gradle wrapper executable itself, run the wrapper update command (examples are shown above).
-- `src/main/java/com/example/addon`: Contains the main class of the addon.  
-  Here you can register your custom commands, modules, and HUDs.  
-  Edit the `getPackage` method to reflect the package of your addon.
-- `src/main/resources`: Contains the resources of the addon.
-    - `assets`: Contains the assets of the addon.  
-      You can add your own assets here, separated in subfolders.
-        - `template`: Contains the assets of the template.  
-          You can replace the `icon.png` file with your own addon icon.  
-          Also, rename this folder to reflect the name of your addon.
-    - `addon-template.mixins.json`: Contains the Mixin configuration for the addon.  
-      You can add your own mixins in the `client` array.
-    - `fabric.mod.json`: Contains the metadata of the addon.  
-      Edit the various fields to reflect the metadata of your addon.
-- `build.gradle.kts`: Contains the Gradle build script.  
-  You can manage the dependencies of the addon here.  
-  Remember to keep the `fabric-loom` version up-to-date.
-- `gradle.properties`: Contains additional build properties used by the build script
-  (for example `maven_group` and `archives_base_name`).  
-  Dependency and platform version numbers are stored in `gradle/libs.versions.toml`.
-- `LICENSE`: Contains the license of the addon.  
-  You can edit this file to change the license of your addon.
-- `README.md`: Contains the documentation of the addon.  
-  You can edit this file to reflect the documentation of your addon, and showcase its features.
+```bat
+gradlew.bat build
+```
+
+The addon JAR is written to `build/libs/`. GitHub Actions also builds pushes and pull requests; successful runs provide a temporary JAR artifact.
+
+## Install
+
+1. Install Fabric Loader and Meteor Client for Minecraft 1.21.11.
+2. Copy the BaseHunter JAR into the Minecraft `mods` folder alongside Meteor Client.
+3. Start the game and enable the desired modules in Meteor Client.
 
 ## License
 
-This template is available under the CC0 license. Feel free to use it for your own projects.
+BaseHunter is released under [CC0 1.0 Universal](LICENSE).
+
+---
+
+# BaseHunter (日本語)
+
+BaseHunterはFabric版Minecraft向けの[Meteor Client](https://meteorclient.com/)アドオンです。戦闘、移動、便利機能、ワールド情報表示の各モジュールを追加します。
+
+> **注意:** 一部のモジュールは戦闘を自動化したり、通常は見えない情報を表示したりします。使用するサーバーのルールを確認し、許可された環境でのみ使用してください。
+
+## 必要環境
+
+- Minecraft **1.21.11**
+- Java **21**
+- Fabric Loader
+- Minecraft 1.21.11対応のMeteor Client
+
+## ビルド
+
+Java 21を用意し、リポジトリ内のGradle Wrapperを実行してください。
+
+```bash
+./gradlew build
+```
+
+Windowsでは`gradlew.bat build`を実行します。生成されたJARは`build/libs/`に出力されます。GitHub Actionsでもpushとpull requestごとにビルドし、成功した実行から一時的なJARをダウンロードできます。
+
+## インストール
+
+1. Fabric LoaderとMeteor Clientを導入します。
+2. BaseHunterのJARをMeteor Clientと一緒にMinecraftの`mods`フォルダーへ入れます。
+3. ゲーム内でMeteor Clientを開き、使いたいモジュールを個別に有効化します。
+
+## ライセンス
+
+BaseHunterは[CC0 1.0 Universal](LICENSE)で公開しています。

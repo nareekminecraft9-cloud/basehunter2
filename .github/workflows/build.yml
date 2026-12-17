@@ -2,7 +2,11 @@ name: Build
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -17,19 +21,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
       - name: Build
-        run: |
-          ./gradlew build --console=plain > build.log 2>&1 || {
-            MSG=$(grep -E "error:|What went wrong|Could not|Caused by|Execution failed|FAILURE" -A3 build.log | head -40 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
-            echo "::error title=BuildError::$MSG"
-            tail -n 60 build.log >> $GITHUB_STEP_SUMMARY
-            exit 1
-          }
+        run: ./gradlew build --console=plain
 
       - uses: actions/upload-artifact@v4
         with:
-          name: addon
+          name: BaseHunter-${{ github.sha }}
           path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14

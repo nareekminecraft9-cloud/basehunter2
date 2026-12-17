@@ -1,25 +1,22 @@
 {
   "schemaVersion": 1,
-  "id": "addon-template",
+  "id": "basehunter",
   "version": "${version}",
-  "name": "Addon Template",
-  "description": "An addon template for Meteor Client addons.",
+  "name": "BaseHunter",
+  "description": "A Meteor Client addon for Fabric.",
   "authors": [
-    "seasnail"
+    "nareekminecraft9-cloud"
   ],
   "contact": {
-    "sources": "https://github.com/MeteorDevelopment/meteor-addon-template"
+    "sources": "https://github.com/nareekminecraft9-cloud/basehunter2",
+    "issues": "https://github.com/nareekminecraft9-cloud/basehunter2/issues"
   },
-  "icon": "assets/template/icon.png",
   "environment": "client",
   "entrypoints": {
     "meteor": [
-      "com.example.basehunter.BaseHunterAddon"
+      "io.github.nareekminecraft9.basehunter.BaseHunterAddon"
     ]
   },
-  "mixins": [
-    "addon-template.mixins.json"
-  ],
   "custom": {
     "meteor-client:color": "225,25,25",
     "modmenu": {
