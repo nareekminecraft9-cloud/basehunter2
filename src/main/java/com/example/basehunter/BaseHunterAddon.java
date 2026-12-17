@@ -33,6 +33,8 @@ public class BaseHunterAddon extends MeteorAddon {
         modules.add(new SprintPlus());
         modules.add(new StepPlus());
         modules.add(new WindMace());
+        modules.add(new AutoArmorPlus());
+        modules.add(new ElytraMaceAuto());
         Modules.get().add(new KillAuraPlus());
         Modules.get().add(new SurroundPlus());
         Modules.get().add(new AutoTotemPlus());
