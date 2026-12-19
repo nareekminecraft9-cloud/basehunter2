@@ -6,15 +6,21 @@ import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
+import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockWithEntity;
+import net.minecraft.block.FallingBlock;
+import net.minecraft.block.TntBlock;
+import net.minecraft.item.BlockItem;
+import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
 
 public class HoleFillPlus extends Module {
+    /** 回転の優先度。 */
+    private static final int ROTATION_PRIORITY = 100;
+
     private final SettingGroup sg = settings.getDefaultGroup();
 
     private final Setting<Integer> radius = sg.add(new IntSetting.Builder()
@@ -47,14 +53,17 @@ public class HoleFillPlus extends Module {
         if (tickCounter < 2) return;
         tickCounter = 0;
 
-        BlockPos playerPos = mc.player.getBlockPos();
+        FindItemResult filler = findFillerBlock();
+        if (!filler.found()) return;
 
-        if (fillBelow.get() && prioritizeBelow.get()) {
-            BlockPos below = playerPos.down();
-            if (mc.world.getBlockState(below).isAir()) {
-                tryPlace(below);
-                return;
-            }
+        BlockPos playerPos = mc.player.getBlockPos();
+        BlockPos below = playerPos.down();
+
+        // fill-below: 足元の穴を埋めるか。prioritize-below: それを、周囲より先に処理するか
+        boolean belowHole = fillBelow.get() && mc.world.getBlockState(below).isAir();
+
+        if (belowHole && prioritizeBelow.get()) {
+            if (tryPlace(below, filler)) return;
         }
 
         int r = radius.get();
@@ -63,13 +72,15 @@ public class HoleFillPlus extends Module {
                 if (dx == 0 && dz == 0) continue;
 
                 BlockPos checkBelow = playerPos.add(dx, -1, dz);
-                if (mc.world.getBlockState(checkBelow).isAir()) {
-                    if (isAdjacentToStandable(checkBelow)) {
-                        tryPlace(checkBelow);
-                        return;
-                    }
+                if (mc.world.getBlockState(checkBelow).isAir() && isAdjacentToStandable(checkBelow)) {
+                    if (tryPlace(checkBelow, filler)) return;
                 }
             }
+        }
+
+        // 足元の優先度が低い設定のときは、周囲の穴を埋めたあとに、足元を処理する
+        if (belowHole && !prioritizeBelow.get()) {
+            tryPlace(below, filler);
         }
     }
 
@@ -83,45 +94,26 @@ public class HoleFillPlus extends Module {
         return false;
     }
 
-    private void tryPlace(BlockPos pos) {
-        FindItemResult result = findFillerBlock();
-        if (!result.found()) return;
-
-        BlockPos support = findSupport(pos);
-        if (support == null) return;
-
-        int prevSlot = mc.player.getInventory().getSelectedSlot();
-        InvUtils.swap(result.slot(), false);
-
-        BlockHitResult hit = new BlockHitResult(
-            new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
-            Direction.UP, support, false);
-        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit);
-        mc.player.swingHand(Hand.MAIN_HAND);
-
-        InvUtils.swap(prevSlot, false);
+    /** 設置を発行できたら true。面の計算・回転・持ち替えは、Meteor に任せる。 */
+    private boolean tryPlace(BlockPos pos, FindItemResult filler) {
+        return BlockUtils.place(pos, filler, true, ROTATION_PRIORITY, true, true);
     }
 
-    private BlockPos findSupport(BlockPos pos) {
-        BlockPos[] candidates = {pos.down(), pos.north(), pos.south(), pos.east(), pos.west(), pos.up()};
-        for (BlockPos c : candidates) {
-            if (!mc.world.getBlockState(c).isAir()) {
-                return c;
-            }
-        }
-        return null;
-    }
-
+    /** 黒曜石を優先し、無ければ、ふつうのフルブロックを使う(TNT・チェスト・砂などは、除く)。 */
     private FindItemResult findFillerBlock() {
         FindItemResult obsidian = InvUtils.findInHotbar(Items.OBSIDIAN);
         if (obsidian.found()) return obsidian;
+        return InvUtils.findInHotbar(this::isSafeFullBlock);
+    }
 
-        for (int i = 0; i < 9; i++) {
-            var stack = mc.player.getInventory().getStack(i);
-            if (stack.getItem() instanceof net.minecraft.item.BlockItem) {
-                return new FindItemResult(i, stack.getCount());
-            }
-        }
-        return new FindItemResult(-1, 0);
+    private boolean isSafeFullBlock(ItemStack stack) {
+        if (!(stack.getItem() instanceof BlockItem blockItem)) return false;
+
+        Block block = blockItem.getBlock();
+        if (block instanceof FallingBlock) return false;
+        if (block instanceof BlockWithEntity) return false;
+        if (block instanceof TntBlock) return false;
+
+        return block.getDefaultState().isFullCube(mc.world, BlockPos.ORIGIN);
     }
 }
