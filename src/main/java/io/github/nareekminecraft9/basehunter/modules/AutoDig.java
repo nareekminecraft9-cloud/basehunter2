@@ -4,9 +4,11 @@ import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
+import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -15,8 +17,16 @@ import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 
 public class AutoDig extends Module {
+    /** 回転の優先度。 */
+    private static final int ROTATION_PRIORITY = 100;
+
+    /** 1つのブロックを掘るのに、使ってよい最大tick数。超えたら諦める。 */
+    private static final int MAX_BREAK_TICKS = 200;
+
     private final SettingGroup sg = settings.getDefaultGroup();
 
     private final Setting<Boolean> digObsidian = sg.add(new BoolSetting.Builder()
@@ -32,8 +42,11 @@ public class AutoDig extends Module {
     private final Setting<Boolean> notify = sg.add(new BoolSetting.Builder()
         .name("chat-notify").defaultValue(true).build());
 
+    /** 掘削に費やしたtick数。タイムアウトの判定に使う。 */
     private int breakProgress = 0;
     private BlockPos breakingPos = null;
+    private Block breakingBlock = null;
+    private int toolSlot = -1;
     private int prevSlotBeforeSwitch = -1;
 
     public AutoDig() {
@@ -42,26 +55,21 @@ public class AutoDig extends Module {
     }
 
     @Override
+    public void onActivate() {
+        resetState();
+    }
+
+    @Override
     public void onDeactivate() {
-        restoreSlot();
-        breakingPos = null;
-        breakProgress = 0;
+        cancelBreaking();
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
-        if (mc.player == null || mc.world == null) return;
+        if (mc.player == null || mc.world == null || mc.interactionManager == null) return;
 
-        // 今、掘っている、場所が、まだ、有効か、確認
         if (breakingPos != null) {
-            if (mc.world.getBlockState(breakingPos).isAir()) {
-                // 壊し終わった
-                restoreSlot();
-                breakingPos = null;
-                breakProgress = 0;
-                return;
-            }
-            continueBreaking(breakingPos);
+            tickBreaking();
             return;
         }
 
@@ -72,28 +80,42 @@ public class AutoDig extends Module {
         startBreaking(target);
     }
 
-    private BlockPos findTargetBlock() {
-        BlockPos pos = mc.player.getBlockPos();
-        BlockPos[] sides = {
-            pos.north(), pos.south(), pos.east(), pos.west(),
-            pos.up(), pos.up().north(), pos.up().south(), pos.up().east(), pos.up().west()
-        };
+    // ---------------------------------------------------------------- 掘削
 
-        for (BlockPos s : sides) {
-            Block block = mc.world.getBlockState(s).getBlock();
-
-            if (digObsidian.get() && isObsidianLike(block)) {
-                return s;
-            }
-            if (breakWeb.get() && block == Blocks.COBWEB) {
-                return s;
-            }
+    private void tickBreaking() {
+        // 壊れた、または別のブロックに置き換わった
+        if (mc.world.getBlockState(breakingPos).getBlock() != breakingBlock) {
+            finishBreaking();
+            return;
         }
-        return null;
-    }
 
-    private boolean isObsidianLike(Block block) {
-        return block == Blocks.OBSIDIAN || block == Blocks.CRYING_OBSIDIAN;
+        // 時間がかかりすぎている、届かない、面が露出していない場合は、諦める
+        if (breakProgress > MAX_BREAK_TICKS || !withinReach(breakingPos)) {
+            cancelBreaking();
+            return;
+        }
+        Direction face = findExposedFace(breakingPos);
+        if (face == null) {
+            cancelBreaking();
+            return;
+        }
+
+        // 他のモジュールに持ち替えられていたら、ツールを持ち直す
+        if (toolSlot >= 0 && mc.player.getInventory().getSelectedSlot() != toolSlot) {
+            InvUtils.swap(toolSlot, false);
+        }
+
+        final BlockPos pos = breakingPos;
+        final Direction dir = face;
+        Vec3d faceCenter = Vec3d.ofCenter(pos).add(
+            dir.getOffsetX() * 0.5, dir.getOffsetY() * 0.5, dir.getOffsetZ() * 0.5);
+
+        rotateTo(faceCenter, () -> {
+            if (mc.player == null || mc.interactionManager == null) return;
+            mc.interactionManager.updateBlockBreakingProgress(pos, dir);
+            mc.player.swingHand(Hand.MAIN_HAND);
+        });
+        breakProgress++;
     }
 
     private void startBreaking(BlockPos pos) {
@@ -114,9 +136,11 @@ public class AutoDig extends Module {
         if (!result.found()) return;
 
         prevSlotBeforeSwitch = mc.player.getInventory().getSelectedSlot();
-        InvUtils.swap(result.slot(), false);
+        toolSlot = result.slot();
+        InvUtils.swap(toolSlot, false);
 
         breakingPos = pos;
+        breakingBlock = block;
         breakProgress = 0;
 
         if (notify.get()) {
@@ -125,18 +149,118 @@ public class AutoDig extends Module {
         }
     }
 
-    private void continueBreaking(BlockPos pos) {
-        Direction dir = Direction.UP; // どの方向からでも、壊せるよう、簡易的に、UPとする
-        mc.interactionManager.attackBlock(pos, dir);
-        mc.player.swingHand(Hand.MAIN_HAND);
-        breakProgress++;
+    /** 掘り終わった。元のスロットに戻す。 */
+    private void finishBreaking() {
+        restoreSlot();
+        resetState();
+    }
+
+    /** 掘削を中断する。サーバーにも、中断を伝える。 */
+    private void cancelBreaking() {
+        if (breakingPos != null && mc.interactionManager != null) {
+            mc.interactionManager.cancelBlockBreaking();
+        }
+        restoreSlot();
+        resetState();
+    }
+
+    private void resetState() {
+        breakingPos = null;
+        breakingBlock = null;
+        toolSlot = -1;
+        breakProgress = 0;
     }
 
     private void restoreSlot() {
-        if (prevSlotBeforeSwitch >= 0) {
+        if (prevSlotBeforeSwitch >= 0 && mc.player != null) {
             InvUtils.swap(prevSlotBeforeSwitch, false);
-            prevSlotBeforeSwitch = -1;
         }
+        prevSlotBeforeSwitch = -1;
+    }
+
+    // ---------------------------------------------------------------- 対象の選定
+
+    private BlockPos findTargetBlock() {
+        BlockPos pos = mc.player.getBlockPos();
+        BlockPos[] sides = {
+            pos.north(), pos.south(), pos.east(), pos.west(),
+            pos.up(), pos.up().north(), pos.up().south(), pos.up().east(), pos.up().west()
+        };
+
+        boolean skipObsidian = isBlockPlacerActive();
+
+        for (BlockPos s : sides) {
+            Block block = mc.world.getBlockState(s).getBlock();
+
+            boolean wanted = (digObsidian.get() && !skipObsidian && isObsidianLike(block))
+                || (breakWeb.get() && block == Blocks.COBWEB);
+            if (!wanted) continue;
+
+            if (!withinReach(s)) continue;
+            if (findExposedFace(s) == null) continue;
+            return s;
+        }
+        return null;
+    }
+
+    private boolean isObsidianLike(Block block) {
+        return block == Blocks.OBSIDIAN || block == Blocks.CRYING_OBSIDIAN;
+    }
+
+    /**
+     * 自分で黒曜石を置くモジュールが動いている間は、黒曜石を掘らない
+     * (置く → 掘る → 置く の無限ループになるため)。
+     */
+    private boolean isBlockPlacerActive() {
+        return isActive(SurroundPlus.class)
+            || isActive(TrapPlus.class)
+            || isActive(HoleFillPlus.class)
+            || isActive(CrystalAuraPlus.class);
+    }
+
+    private boolean isActive(Class<? extends Module> clazz) {
+        Module module = Modules.get().get(clazz);
+        return module != null && module.isActive();
+    }
+
+    private boolean withinReach(BlockPos pos) {
+        return mc.player.getEyePos().distanceTo(Vec3d.ofCenter(pos)) <= mc.player.getBlockInteractionRange();
+    }
+
+    /** 隣が固体でない面のうち、自分の目に一番近い面。無ければ null。 */
+    private Direction findExposedFace(BlockPos pos) {
+        Vec3d eyes = mc.player.getEyePos();
+        Direction best = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (Direction d : Direction.values()) {
+            BlockPos neighbor = pos.offset(d);
+            if (mc.world.getBlockState(neighbor).isSolidBlock(mc.world, neighbor)) continue;
+
+            Vec3d faceCenter = Vec3d.ofCenter(pos).add(
+                d.getOffsetX() * 0.5, d.getOffsetY() * 0.5, d.getOffsetZ() * 0.5);
+            double distSq = eyes.squaredDistanceTo(faceCenter);
+            if (distSq < bestDistSq) {
+                best = d;
+                bestDistSq = distSq;
+            }
+        }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- 視線・ツール
+
+    private void rotateTo(Vec3d point, Runnable action) {
+        Vec3d eyes = mc.player.getEyePos();
+        double dx = point.x - eyes.x, dy = point.y - eyes.y, dz = point.z - eyes.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+
+        float currentYaw = mc.player.getYaw();
+        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
+
+        Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, action);
     }
 
     private Item findBestPickaxe() {
