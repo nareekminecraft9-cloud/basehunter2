@@ -3,25 +3,30 @@ package io.github.nareekminecraft9.basehunter.modules;
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
+import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
+import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.entity.Entity;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockWithEntity;
+import net.minecraft.block.FallingBlock;
+import net.minecraft.block.TntBlock;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.Item;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.item.BlockItem;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
 
-import java.util.*;
-import java.util.stream.Collectors;
-import java.util.stream.StreamSupport;
+import java.util.ArrayList;
+import java.util.List;
 
 public class TrapPlus extends Module {
+    /** 回転の優先度。 */
+    private static final int ROTATION_PRIORITY = 100;
+
     private final SettingGroup sg = settings.getDefaultGroup();
 
     private final Setting<Double> range = sg.add(new DoubleSetting.Builder()
@@ -36,7 +41,12 @@ public class TrapPlus extends Module {
         .name("chat-notify").defaultValue(true).build());
 
     private PlayerEntity lockedTarget = null;
-    private final Set<BlockPos> placedThisTrap = new HashSet<>();
+
+    /** この相手に対して、1個でも設置したか(何もせずに「完了」と通知しないため)。 */
+    private boolean placedAny = false;
+
+    /** 「完了」を通知済みか。まだ置くべき場所が出てきたら、false に戻す。 */
+    private boolean notifiedComplete = false;
 
     public TrapPlus() {
         super(BaseHunterAddon.CATEGORY, "trap-plus",
@@ -46,51 +56,72 @@ public class TrapPlus extends Module {
     @Override
     public void onActivate() {
         lockedTarget = null;
-        placedThisTrap.clear();
+        placedAny = false;
+        notifiedComplete = false;
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
 
-        if (lockedTarget == null || !lockedTarget.isAlive()
-            || mc.player.distanceTo(lockedTarget) > range.get() + 3) {
+        if (lockedTarget == null || !isTargetValid(lockedTarget)) {
             lockedTarget = findTarget();
-            if (lockedTarget != null) placedThisTrap.clear();
+            placedAny = false;
+            notifiedComplete = false;
             return;
         }
 
-        // 必要な、全部の、位置を、一度に、計算して、優先度順に、ソート
+        // まだ空気のままの位置だけを、毎tick計算し直す(設置済みかどうかは、ワールドの状態で判断する)
         List<BlockPos> needed = computeTrapPositions(lockedTarget);
-        needed.removeIf(placedThisTrap::contains);
 
-        if (needed.isEmpty()) return; // もう完成している
+        if (needed.isEmpty()) {
+            if (placedAny && !notifiedComplete) {
+                notifiedComplete = true;
+                if (notify.get()) {
+                    ChatUtils.info("TrapPlus: 閉じ込め、完了 -> %s", lockedTarget.getName().getString());
+                }
+            }
+            return;
+        }
+        notifiedComplete = false;
+
+        FindItemResult item = findTrapBlock();
+        if (!item.found()) return;
 
         int placedCount = 0;
         for (BlockPos pos : needed) {
             if (placedCount >= blocksPerTick.get()) break;
-            if (tryPlace(pos)) {
-                placedThisTrap.add(pos);
+            // 面の計算・回転・持ち替えは、Meteor に任せる
+            if (BlockUtils.place(pos, item, true, ROTATION_PRIORITY, true, true)) {
                 placedCount++;
-            }
-        }
-
-        // 完成を、確認
-        if (placedThisTrap.size() >= computeTrapPositions(lockedTarget).size()) {
-            if (notify.get()) {
-                ChatUtils.info("TrapPlus: 閉じ込め、完了 -> %s", lockedTarget.getName().getString());
+                placedAny = true;
             }
         }
     }
 
+    private boolean isTargetValid(PlayerEntity p) {
+        if (!p.isAlive() || p.isSpectator()) return false;
+        if (Friends.get().isFriend(p)) return false;
+        return mc.player.distanceTo(p) <= range.get() + 3;
+    }
+
     private PlayerEntity findTarget() {
-        List<PlayerEntity> candidates = StreamSupport.stream(mc.world.getEntities().spliterator(), false)
-            .filter(e -> e instanceof PlayerEntity && e != mc.player)
-            .map(e -> (PlayerEntity) e)
-            .filter(p -> mc.player.distanceTo(p) <= range.get())
-            .sorted(Comparator.comparingDouble(p -> mc.player.distanceTo((Entity) p)))
-            .collect(Collectors.toList());
-        return candidates.isEmpty() ? null : candidates.get(0);
+        double rangeSq = range.get() * range.get();
+        PlayerEntity best = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (PlayerEntity p : mc.world.getPlayers()) {
+            if (p == mc.player) continue;
+            if (!p.isAlive() || p.isSpectator()) continue;
+            if (Friends.get().isFriend(p)) continue;
+
+            double distSq = mc.player.squaredDistanceTo(p);
+            if (distSq > rangeSq || distSq >= bestDistSq) continue;
+
+            best = p;
+            bestDistSq = distSq;
+        }
+        return best;
     }
 
     // 相手の、周り4方向+上を、囲むための、位置を、計算する
@@ -109,47 +140,27 @@ public class TrapPlus extends Module {
         return positions;
     }
 
-    private boolean tryPlace(BlockPos pos) {
-        FindItemResult result = findPlaceableBlock();
-        if (!result.found()) return false;
-
-        BlockPos support = findSupport(pos);
-        if (support == null) return false;
-
-        int prevSlot = mc.player.getInventory().getSelectedSlot();
-        InvUtils.swap(result.slot(), false);
-
-        BlockHitResult hit = new BlockHitResult(
-            new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
-            Direction.UP, support, false);
-        mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, hit);
-        mc.player.swingHand(Hand.MAIN_HAND);
-
-        InvUtils.swap(prevSlot, false);
-        return true;
+    /** 黒曜石を優先し、無ければ、ふつうのフルブロックを使う(TNT・チェスト・砂などは、除く)。 */
+    private FindItemResult findTrapBlock() {
+        FindItemResult obsidian = InvUtils.findInHotbar(Items.OBSIDIAN);
+        if (obsidian.found()) return obsidian;
+        return InvUtils.findInHotbar(this::isSafeFullBlock);
     }
 
-    private BlockPos findSupport(BlockPos pos) {
-        BlockPos[] candidates = {pos.down(), pos.north(), pos.south(), pos.east(), pos.west(), pos.up()};
-        for (BlockPos c : candidates) {
-            if (!mc.world.getBlockState(c).isAir()) return c;
-        }
-        return null;
-    }
+    private boolean isSafeFullBlock(ItemStack stack) {
+        if (!(stack.getItem() instanceof BlockItem blockItem)) return false;
 
-    private FindItemResult findPlaceableBlock() {
-        for (int i = 0; i < 9; i++) {
-            var stack = mc.player.getInventory().getStack(i);
-            if (stack.getItem() instanceof net.minecraft.item.BlockItem) {
-                return new FindItemResult(i, stack.getCount());
-            }
-        }
-        return new FindItemResult(-1, 0);
+        Block block = blockItem.getBlock();
+        if (block instanceof FallingBlock) return false;
+        if (block instanceof BlockWithEntity) return false;
+        if (block instanceof TntBlock) return false;
+
+        return block.getDefaultState().isFullCube(mc.world, BlockPos.ORIGIN);
     }
 
     @Override
     public String getInfoString() {
         if (lockedTarget == null) return "待機中";
-        return placedThisTrap.size() + "個、設置済み";
+        return "残り" + computeTrapPositions(lockedTarget).size() + "個";
     }
 }
