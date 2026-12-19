@@ -1,18 +1,16 @@
 package io.github.nareekminecraft9.basehunter.modules;
 
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
-import meteordevelopment.meteorclient.events.world.TickEvent;
+import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.settings.*;
+import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
-
-import java.util.Comparator;
-import java.util.List;
-import java.util.stream.Collectors;
-import java.util.stream.StreamSupport;
+import net.minecraft.world.RaycastContext;
 
 public class AimAssist extends Module {
     private final SettingGroup sg = settings.getDefaultGroup();
@@ -42,16 +40,32 @@ public class AimAssist extends Module {
         .description("自分がクリックしているときだけ働く。")
         .defaultValue(true).build());
 
+    /** 前のフレームの時刻(ナノ秒)。0 は、まだ、1フレームも、処理していない状態。 */
+    private long lastFrameNanos = 0;
+
     public AimAssist() {
         super(BaseHunterAddon.CATEGORY, "aim-assist", "近くの相手に、視点を軽く寄せる。");
     }
 
+    @Override
+    public void onActivate() {
+        lastFrameNanos = 0;
+    }
+
+    // 20Hzのtickではなく、描画フレームごとに動かして、視点をなめらかにする
     @EventHandler
-    private void onTick(TickEvent.Post event) {
+    private void onRender(Render3DEvent event) {
+        long now = System.nanoTime();
+        double dt = lastFrameNanos == 0 ? 0.0 : (now - lastFrameNanos) / 1_000_000_000.0;
+        lastFrameNanos = now;
+
+        // 最初のフレームと、長い停止(ポーズ・ロード中)の直後は、動かさない
+        if (dt <= 0 || dt > 0.25) return;
+
         if (mc.player == null || mc.world == null) return;
         if (onlyWhileAttacking.get() && !mc.options.attackKey.isPressed()) return;
 
-        Entity target = findTarget();
+        PlayerEntity target = findTarget();
         if (target == null) return;
 
         Vec3d eyes = mc.player.getEyePos();
@@ -71,28 +85,53 @@ public class AimAssist extends Module {
             s = Math.max(0.01f, Math.min(1f, s));
         }
 
-        mc.player.setYaw(lerpAngle(mc.player.getYaw(), desiredYaw, s));
-        mc.player.setPitch(mc.player.getPitch() + (desiredPitch - mc.player.getPitch()) * s);
+        // strength は「1tick(0.05秒)あたり」の強さ。フレーム間隔に合わせて換算する
+        float frameS = (float) (1.0 - Math.pow(1.0 - s, dt * 20.0));
+
+        mc.player.setYaw(lerpAngle(mc.player.getYaw(), desiredYaw, frameS));
+        float newPitch = mc.player.getPitch() + (desiredPitch - mc.player.getPitch()) * frameS;
+        mc.player.setPitch(MathHelper.clamp(newPitch, -90f, 90f));
     }
 
-    private Entity findTarget() {
-        List<Entity> candidates = StreamSupport.stream(mc.world.getEntities().spliterator(), false)
-            .filter(e -> e instanceof PlayerEntity && e != mc.player)
-            .filter(e -> mc.player.distanceTo(e) <= range.get())
-            .sorted(Comparator.comparingDouble(e -> mc.player.distanceTo((Entity) e)))
-            .collect(Collectors.toList());
-        return candidates.isEmpty() ? null : candidates.get(0);
+    /** 視野角(fov)の内側にいて、壁に遮られていない、最も近い相手。 */
+    private PlayerEntity findTarget() {
+        double rangeSq = range.get() * range.get();
+        double halfFov = fov.get() / 2.0;
+        Vec3d eyes = mc.player.getEyePos();
+        Vec3d look = mc.player.getRotationVector();
+
+        PlayerEntity best = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (PlayerEntity p : mc.world.getPlayers()) {
+            if (p == mc.player) continue;
+            if (!p.isAlive() || p.isSpectator()) continue;
+            if (Friends.get().isFriend(p)) continue;
+
+            double distSq = mc.player.squaredDistanceTo(p);
+            if (distSq > rangeSq || distSq >= bestDistSq) continue;
+
+            Vec3d center = p.getBoundingBox().getCenter();
+            Vec3d direction = center.subtract(eyes).normalize();
+            double angle = Math.toDegrees(Math.acos(MathHelper.clamp(look.dotProduct(direction), -1.0, 1.0)));
+            if (angle > halfFov) continue;
+
+            if (!hasLineOfSight(eyes, center)) continue;
+
+            best = p;
+            bestDistSq = distSq;
+        }
+        return best;
+    }
+
+    private boolean hasLineOfSight(Vec3d from, Vec3d to) {
+        var hit = mc.world.raycast(new RaycastContext(
+            from, to, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, mc.player));
+        return hit.getType() == HitResult.Type.MISS;
     }
 
     private float lerpAngle(float current, float target, float t) {
-        float diff = wrapDegrees(target - current);
+        float diff = MathHelper.wrapDegrees(target - current);
         return current + diff * t;
-    }
-
-    private float wrapDegrees(float deg) {
-        deg = deg % 360f;
-        if (deg >= 180f) deg -= 360f;
-        if (deg < -180f) deg += 360f;
-        return deg;
     }
 }
