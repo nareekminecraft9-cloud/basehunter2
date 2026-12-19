@@ -204,7 +204,7 @@ public class CrystalAuraPlus extends Module {
 
             double distSq = eyeToBoxDistanceSq(crystal);
             if (distSq > reachSq || distSq >= bestDistSq) continue;
-            if (!damageOk(crystal.getPos(), target)) continue;
+            if (!damageOk(new Vec3d(crystal.getX(), crystal.getY(), crystal.getZ()), target)) continue;
 
             best = crystal;
             bestDistSq = distSq;
