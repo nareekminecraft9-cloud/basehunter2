@@ -8,9 +8,11 @@ import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.item.Items;
-import net.minecraft.util.Hand;
 
 public class AutoTotemPlus extends Module {
+    /** トーテム移動後に、次の移動を許可するまでの待機tick数。 */
+    private static final int MOVE_COOLDOWN_TICKS = 5;
+
     private final SettingGroup sg = settings.getDefaultGroup();
 
     private final Setting<Double> healthTrigger = sg.add(new DoubleSetting.Builder()
@@ -18,22 +20,38 @@ public class AutoTotemPlus extends Module {
         .description("この体力を、下回ったら、オフハンドに、トーテムを、入れる。")
         .defaultValue(8.0).min(1).sliderMax(20).build());
 
+    private int cooldown = 0;
+
     public AutoTotemPlus() {
         super(BaseHunterAddon.CATEGORY, "auto-totem-plus", "体力が、危険になったら、自動で、トーテムを持つ。");
+    }
+
+    @Override
+    public void onActivate() {
+        cooldown = 0;
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null) return;
 
+        if (cooldown > 0) {
+            cooldown--;
+            return;
+        }
+
         boolean offhandIsTotem = mc.player.getOffHandStack().getItem() == Items.TOTEM_OF_UNDYING;
         if (offhandIsTotem) return;
 
-        if (mc.player.getHealth() <= healthTrigger.get()) {
-            FindItemResult result = InvUtils.findInHotbar(Items.TOTEM_OF_UNDYING);
-            if (result.found()) {
-                InvUtils.swap(result.slot(), true); // true = オフハンドに、送る
-            }
-        }
+        // 吸収ハートも含めた実効体力で判定する
+        double effectiveHealth = mc.player.getHealth() + mc.player.getAbsorptionAmount();
+        if (effectiveHealth > healthTrigger.get()) return;
+
+        // ホットバーだけでなく、メインインベントリからも探す
+        FindItemResult result = InvUtils.find(Items.TOTEM_OF_UNDYING);
+        if (!result.found()) return;
+
+        InvUtils.move().from(result.slot()).toOffhand();
+        cooldown = MOVE_COOLDOWN_TICKS;
     }
 }
