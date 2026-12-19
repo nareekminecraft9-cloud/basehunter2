@@ -14,104 +14,71 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
-public class ElytraMaceAuto extends Module {
+public class WindMace extends Module {
     /** 回転の優先度。 */
     private static final int ROTATION_PRIORITY = 100;
 
-    /** ダイブ・立て直しで、1tickに視点を動かす最大角度(度)。 */
-    private static final float MAX_TURN_PER_TICK = 25f;
-
-    /** ダイブ中、地面までの距離がこれを切ったら、攻撃距離外でも立て直す。 */
-    private static final double SAFE_GROUND_DISTANCE = 4.0;
-
-    /** 立て直し中に目指す視線の上向き角度(度)。 */
-    private static final float RECOVER_PITCH = -30f;
-
-    /** ロケット花火を使う最小間隔(tick)。 */
-    private static final int FIREWORK_INTERVAL_TICKS = 20;
-
-    /** 立て直しを諦めるまでの最大tick数。 */
-    private static final int RECOVER_TIMEOUT_TICKS = 100;
-
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
-    private final SettingGroup sgDive = settings.createGroup("Dive");
-    private final SettingGroup sgRecover = settings.createGroup("Recover");
     private final SettingGroup sgNatural = settings.createGroup("Natural");
 
     private final Setting<Double> targetRange = sgGeneral.add(new DoubleSetting.Builder()
         .name("target-range")
-        .description("この距離以内に、相手が真下にいたら、ダイブを始める。")
-        .defaultValue(13.0).min(2).sliderMax(60).build());
+        .description("この距離以内に、相手が真下にいたら、自動で攻撃準備に入る。")
+        .defaultValue(12.0).min(2).sliderMax(40).build());
+
+    private final Setting<Double> minFallDistance = sgGeneral.add(new DoubleSetting.Builder()
+        .name("min-fall-distance")
+        .description("この落下距離に達したら、メイスに切り替えて、攻撃を試みる(重撃を活かす)。")
+        .defaultValue(2.0).min(0.5).sliderMax(15).build());
+
+    private final Setting<Double> angleTolerance = sgGeneral.add(new DoubleSetting.Builder()
+        .name("angle-tolerance")
+        .description("狙いを定めるときだけ使う角度。一度、狙いを定めたら、この角度は、もう見ない。")
+        .defaultValue(18.0).min(1).sliderMax(60).build());
+
+    private final Setting<Double> hitRange = sgGeneral.add(new DoubleSetting.Builder()
+        .name("hit-range")
+        .description("この距離まで近づいたら殴る(実際の攻撃可能距離を、超えない)。")
+        .defaultValue(4.0).min(1).sliderMax(10).build());
 
     private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder()
         .name("chat-notify").defaultValue(true).build());
 
-    private final Setting<Double> diveAngleTolerance = sgDive.add(new DoubleSetting.Builder()
-        .name("angle-tolerance")
-        .description("相手が、自分の真下(この角度以内)にいたら、ダイブを始める。")
-        .defaultValue(9.0).min(1).sliderMax(60).build());
-
-    private final Setting<Double> hitRange = sgDive.add(new DoubleSetting.Builder()
-        .name("hit-range")
-        .description("この距離まで近づいたら、メイスで殴る(実際の攻撃可能距離を、超えない)。")
-        .defaultValue(3.0).min(1).sliderMax(10).build());
-
-    private final Setting<Boolean> autoRecover = sgRecover.add(new BoolSetting.Builder()
-        .name("auto-recover")
-        .description("殴ったあと、自動でロケット花火を使い、エリトラを再び開く。")
-        .defaultValue(true).build());
-
-    private final Setting<Double> minHeightAboveGround = sgRecover.add(new DoubleSetting.Builder()
-        .name("min-height-above-ground")
-        .description("ダイブを始めてよい、地面からの最低の高さ。ダイブ中に地面が近づいたら、自動で立て直す。")
-        .defaultValue(11.0).min(2).sliderMax(30).build());
-
-    // ---- Natural(自然な動きにするための設定) ----
-    private final Setting<Double> diveChance = sgNatural.add(new DoubleSetting.Builder()
-        .name("dive-chance")
-        .description("条件が揃ったとき、実際にダイブを始める確率(1.0で、必ず始める)。")
-        .defaultValue(0.85).min(0.1).sliderMax(1.0).build());
+    // ---- Natural ----
+    private final Setting<Double> hitChance = sgNatural.add(new DoubleSetting.Builder()
+        .name("hit-chance")
+        .description("条件が揃ったとき、実際に攻撃を試みる確率。")
+        .defaultValue(1.0).min(0.1).sliderMax(1.0).build());
 
     private final Setting<Integer> reactionDelayMin = sgNatural.add(new IntSetting.Builder()
         .name("reaction-delay-min-ms")
-        .description("条件が揃ってから、ダイブを始めるまでの、最短の遅延(ミリ秒)。")
-        .defaultValue(100).min(0).sliderMax(1000).build());
+        .defaultValue(0).min(0).sliderMax(500).build());
 
     private final Setting<Integer> reactionDelayMax = sgNatural.add(new IntSetting.Builder()
         .name("reaction-delay-max-ms")
-        .description("条件が揃ってから、ダイブを始めるまでの、最長の遅延(ミリ秒)。")
-        .defaultValue(350).min(0).sliderMax(1500).build());
+        .defaultValue(0).min(0).sliderMax(800).build());
 
-    private enum State { IDLE, PENDING, DIVING, RECOVERING }
-    private State state = State.IDLE;
+    private enum State { WATCHING, PENDING, ARMED }
+    private State state = State.WATCHING;
     private long pendingSince = 0;
     private long pendingDelay = 0;
-
-    private long ticks = 0;
-    private long recoverStartedAt = 0;
-    private long lastFireworkAt = -100;
-
-    /** ダイブ開始時に狙いを固定する(ダイブ中は、角度の条件を見ない)。 */
     private PlayerEntity lockedTarget = null;
 
     /** メイスに持ち替える前の、ホットバーのスロット。 */
     private int previousSlot = -1;
 
-    public ElytraMaceAuto() {
-        super(BaseHunterAddon.CATEGORY, "elytra-mace-auto",
-            "相手の真上に来たら、急降下してメイスで殴り、自動でエリトラを立て直す。");
+    public WindMace() {
+        super(BaseHunterAddon.CATEGORY, "wind-mace",
+            "ウィンドチャージやブロックで自力で登ったあと、落下中に、自動でメイス攻撃する。");
     }
 
     @Override
     public void onActivate() {
-        state = State.IDLE;
-        ticks = 0;
-        lastFireworkAt = -100;
+        state = State.WATCHING;
         lockedTarget = null;
         previousSlot = -1;
     }
@@ -120,33 +87,43 @@ public class ElytraMaceAuto extends Module {
     public void onDeactivate() {
         restoreSlot();
         lockedTarget = null;
-        state = State.IDLE;
+        state = State.WATCHING;
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
-        ticks++;
+
+        if (mc.player.isOnGround()) {
+            reset();
+            return;
+        }
 
         switch (state) {
-            case IDLE -> tickIdle();
+            case WATCHING -> tickWatching();
             case PENDING -> tickPending();
-            case DIVING -> tickDiving();
-            case RECOVERING -> tickRecovering();
+            case ARMED -> tickArmed();
         }
     }
 
-    private void tickIdle() {
-        if (!isGliding()) return;
-        if (estimateHeightAboveGround() < minHeightAboveGround.get()) return;
+    private void reset() {
+        restoreSlot();
+        state = State.WATCHING;
+        lockedTarget = null;
+    }
+
+    // 落下中で、真下に敵がいるか、常に監視(ここだけ、角度を見る)
+    private void tickWatching() {
+        if (mc.player.fallDistance < minFallDistance.get()) return;
 
         PlayerEntity target = findTargetBelow();
         if (target == null) return;
 
-        // 確率で、そもそも反応しないことがある(人間らしい、見逃し・迷い)
-        if (Math.random() > diveChance.get()) return;
+        if (Math.random() > hitChance.get()) return;
 
-        // 反応遅延を、ランダムに決める
+        // ここで、狙いを固定する。以降、角度はもう見ない
+        lockedTarget = target;
+
         int min = reactionDelayMin.get();
         int max = Math.max(min, reactionDelayMax.get());
         pendingDelay = min + (long) (Math.random() * (max - min));
@@ -154,34 +131,29 @@ public class ElytraMaceAuto extends Module {
         state = State.PENDING;
     }
 
+    // 固定した相手が、生きていて、範囲内にいるかだけ確認する(角度は見ない)
     private void tickPending() {
-        // 遅延の間に、対象を見失ったら、やめる
-        PlayerEntity target = findTargetBelow();
-        if (target == null || !isGliding()) {
-            state = State.IDLE;
+        if (!isTargetValid()) {
+            reset();
             return;
         }
 
         if (System.currentTimeMillis() - pendingSince < pendingDelay) return;
 
-        // メイスが無ければ、ダイブしない。あれば、ここで1回だけ持ち替える
+        // メイスが無ければ、何もしない。あれば、ここで1回だけ持ち替える
         if (!InvUtils.findInHotbar(Items.MACE).found()) {
-            state = State.IDLE;
+            reset();
             return;
         }
         previousSlot = mc.player.getInventory().getSelectedSlot();
         switchToMace();
-
-        lockedTarget = target;
-        state = State.DIVING;
-        if (notify.get()) {
-            ChatUtils.info("ElytraMaceAuto: ダイブ開始 -> %s", target.getName().getString());
-        }
+        state = State.ARMED;
     }
 
-    private void tickDiving() {
-        if (!isGliding() || !isLockedTargetValid()) {
-            beginRecover();
+    // メイスを持って、殴れる距離に入るのを待つ(角度は見ない、距離だけ見る)
+    private void tickArmed() {
+        if (!isTargetValid()) {
+            reset();
             return;
         }
 
@@ -191,83 +163,49 @@ public class ElytraMaceAuto extends Module {
             return;
         }
 
-        // 相手の方へ視線を向け続けて、急降下する
-        Vec3d aim = lockedTarget.getBoundingBox().getCenter();
-        float[] angles = anglesTo(aim);
-        turnToward(angles[0], angles[1]);
-
+        // バニラの攻撃判定は「目 → 当たり判定箱」の距離。設定値が実リーチを超えないようにする
         double reach = Math.min(hitRange.get(), mc.player.getEntityInteractionRange());
-        if (eyeToBoxDistanceSq(lockedTarget) <= reach * reach
-            && mc.player.getAttackCooldownProgress(0.5f) >= 0.9f) {
+        if (eyeToBoxDistanceSq(lockedTarget) > reach * reach) return;
 
-            final PlayerEntity victim = lockedTarget;
-            Rotations.rotate(angles[0], angles[1], ROTATION_PRIORITY, () -> {
-                if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
-                mc.interactionManager.attackEntity(mc.player, victim);
-                mc.player.swingHand(Hand.MAIN_HAND);
-            });
+        // 持ち替え直後は、攻撃クールダウンがリセットされているので、たまるのを待つ
+        if (mc.player.getAttackCooldownProgress(0.5f) < 0.9f) return;
 
-            if (notify.get()) {
-                ChatUtils.info("ElytraMaceAuto: ヒット -> %s", victim.getName().getString());
-            }
+        final PlayerEntity victim = lockedTarget;
 
-            if (autoRecover.get()) {
-                beginRecover();
-            } else {
-                finish();
-            }
-            return;
+        Vec3d aim = victim.getBoundingBox().getCenter();
+        Vec3d eyes = mc.player.getEyePos();
+        double dx = aim.x - eyes.x, dy = aim.y - eyes.y, dz = aim.z - eyes.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+
+        float currentYaw = mc.player.getYaw();
+        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
+
+        Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
+            if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
+            mc.interactionManager.attackEntity(mc.player, victim);
+            mc.player.swingHand(Hand.MAIN_HAND);
+        });
+
+        if (notify.get()) {
+            ChatUtils.info("WindMace: ヒット -> %s", victim.getName().getString());
         }
 
-        // 攻撃距離に入らないまま地面が近づいたら、立て直す
-        if (estimateHeightAboveGround() < SAFE_GROUND_DISTANCE) {
-            beginRecover();
-        }
+        // 攻撃したら、元のスロットに戻す
+        reset();
     }
 
-    private void tickRecovering() {
-        if (mc.player.isOnGround() || !isGliding() || ticks - recoverStartedAt > RECOVER_TIMEOUT_TICKS) {
-            finish();
-            return;
-        }
-
-        // 視線を上へ向けてから、ロケット花火で加速する(下向きのまま使うと、地面に突っ込むため)
-        turnToward(mc.player.getYaw(), RECOVER_PITCH);
-
-        if (autoRecover.get()
-            && mc.player.getPitch() <= RECOVER_PITCH + 20f
-            && ticks - lastFireworkAt >= FIREWORK_INTERVAL_TICKS) {
-            useFirework();
-            lastFireworkAt = ticks;
-        }
-
-        if (mc.player.getVelocity().y > -0.2) {
-            finish();
-        }
+    // 狙いが、まだ有効か(生きていて、範囲内にいるか)。角度は、ここでは見ない
+    private boolean isTargetValid() {
+        return lockedTarget != null
+            && lockedTarget.isAlive()
+            && !lockedTarget.isSpectator()
+            && !Friends.get().isFriend(lockedTarget)
+            && mc.player.distanceTo(lockedTarget) <= targetRange.get() * 1.5;
     }
 
-    private void beginRecover() {
-        state = State.RECOVERING;
-        recoverStartedAt = ticks;
-    }
-
-    private void finish() {
-        restoreSlot();
-        lockedTarget = null;
-        state = State.IDLE;
-    }
-
-    private boolean isGliding() {
-        return mc.player.isGliding();
-    }
-
-    private boolean isLockedTargetValid() {
-        if (lockedTarget == null || !lockedTarget.isAlive() || lockedTarget.isSpectator()) return false;
-        if (Friends.get().isFriend(lockedTarget)) return false;
-        double limit = targetRange.get() * 1.5;
-        return mc.player.squaredDistanceTo(lockedTarget) <= limit * limit;
-    }
-
+    // 新しく狙いを探すときだけ、角度を使う
     private PlayerEntity findTargetBelow() {
         double rangeSq = targetRange.get() * targetRange.get();
         PlayerEntity best = null;
@@ -298,42 +236,7 @@ public class ElytraMaceAuto extends Module {
         if (verticalDist <= 0) return false;
 
         double angleFromVertical = Math.toDegrees(Math.atan2(horizontalDist, verticalDist));
-        return angleFromVertical <= diveAngleTolerance.get();
-    }
-
-    private double estimateHeightAboveGround() {
-        BlockPos pos = mc.player.getBlockPos();
-        for (int dy = 0; dy < 60; dy++) {
-            if (!mc.world.getBlockState(pos.down(dy)).isAir()) {
-                return dy;
-            }
-        }
-        return 60;
-    }
-
-    // ---------------------------------------------------------------- 視線・距離
-
-    /** 自分の目から、指定した点へ向く、[yaw, pitch]。 */
-    private float[] anglesTo(Vec3d point) {
-        Vec3d eyes = mc.player.getEyePos();
-        double dx = point.x - eyes.x, dy = point.y - eyes.y, dz = point.z - eyes.z;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-
-        float currentYaw = mc.player.getYaw();
-        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
-        yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
-        float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
-        return new float[]{yaw, pitch};
-    }
-
-    /** 1tickに動かす角度を制限しながら、視線を目標へ近づける(エリトラの進行方向を変える)。 */
-    private void turnToward(float yaw, float pitch) {
-        float dYaw = MathHelper.wrapDegrees(yaw - mc.player.getYaw());
-        float dPitch = pitch - mc.player.getPitch();
-
-        mc.player.setYaw(mc.player.getYaw() + MathHelper.clamp(dYaw, -MAX_TURN_PER_TICK, MAX_TURN_PER_TICK));
-        float newPitch = mc.player.getPitch() + MathHelper.clamp(dPitch, -MAX_TURN_PER_TICK, MAX_TURN_PER_TICK);
-        mc.player.setPitch(MathHelper.clamp(newPitch, -90f, 90f));
+        return angleFromVertical <= angleTolerance.get();
     }
 
     private double eyeToBoxDistanceSq(Entity e) {
@@ -344,8 +247,6 @@ public class ElytraMaceAuto extends Module {
         double z = MathHelper.clamp(eyes.z, box.minZ, box.maxZ);
         return eyes.squaredDistanceTo(x, y, z);
     }
-
-    // ---------------------------------------------------------------- アイテム
 
     private void switchToMace() {
         FindItemResult result = InvUtils.findInHotbar(Items.MACE);
@@ -359,14 +260,5 @@ public class ElytraMaceAuto extends Module {
             InvUtils.swap(previousSlot, false);
         }
         previousSlot = -1;
-    }
-
-    private void useFirework() {
-        FindItemResult result = InvUtils.findInHotbar(Items.FIREWORK_ROCKET);
-        if (!result.found()) return;
-
-        InvUtils.swap(result.slot(), true);
-        mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
-        InvUtils.swapBack();
     }
 }
