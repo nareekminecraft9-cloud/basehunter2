@@ -84,6 +84,11 @@ public class WTap extends Module {
         restoreForwardKey();
     }
 
+    /** Wキーを、離している最中か。SprintPlus が、ダッシュの再開を、待つために参照する。 */
+    public boolean isReleasing() {
+        return releasing;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
