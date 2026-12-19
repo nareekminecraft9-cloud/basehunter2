@@ -1,11 +1,13 @@
-
 package io.github.nareekminecraft9.basehunter.modules;
 
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
+import meteordevelopment.meteorclient.events.game.GameLeftEvent;
+import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
-import net.minecraft.entity.attribute.EntityAttributes;
+import meteordevelopment.orbit.EventHandler;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
+import net.minecraft.entity.attribute.EntityAttributes;
 
 public class StepPlus extends Module {
     private final SettingGroup sg = settings.getDefaultGroup();
@@ -20,7 +22,8 @@ public class StepPlus extends Module {
             .build()
     );
 
-    private double originalHeight = 0.6;
+    /** 書き換える前の、元の値。まだ、書き換えていないときは null。 */
+    private Double originalHeight = null;
 
     public StepPlus() {
         super(BaseHunterAddon.CATEGORY, "step-plus",
@@ -28,27 +31,39 @@ public class StepPlus extends Module {
     }
 
     @Override
-    public void onActivate() {
-        if (mc.player == null) return;
+    public void onDeactivate() {
+        if (mc.player == null) {
+            originalHeight = null;
+            return;
+        }
 
-        EntityAttributeInstance attribute =
-            mc.player.getAttributeInstance(EntityAttributes.STEP_HEIGHT);
-
-        if (attribute == null) return;
-
-        originalHeight = attribute.getBaseValue();
-        attribute.setBaseValue(height.get());
+        EntityAttributeInstance attribute = mc.player.getAttributeInstance(EntityAttributes.STEP_HEIGHT);
+        if (attribute != null && originalHeight != null) {
+            attribute.setBaseValue(originalHeight);
+        }
+        originalHeight = null;
     }
 
-    @Override
-    public void onDeactivate() {
+    // 再接続などで、プレイヤーが作り直されても、設定を変えても、毎tick、正しい値に、揃える
+    @EventHandler
+    private void onTick(TickEvent.Post event) {
         if (mc.player == null) return;
 
-        EntityAttributeInstance attribute =
-            mc.player.getAttributeInstance(EntityAttributes.STEP_HEIGHT);
-
+        EntityAttributeInstance attribute = mc.player.getAttributeInstance(EntityAttributes.STEP_HEIGHT);
         if (attribute == null) return;
 
-        attribute.setBaseValue(originalHeight);
+        if (originalHeight == null) {
+            originalHeight = attribute.getBaseValue();
+        }
+
+        if (Math.abs(attribute.getBaseValue() - height.get()) > 1e-6) {
+            attribute.setBaseValue(height.get());
+        }
+    }
+
+    @EventHandler
+    private void onGameLeft(GameLeftEvent event) {
+        // 古いプレイヤーの値は、新しいプレイヤーには、当てはまらない
+        originalHeight = null;
     }
 }
