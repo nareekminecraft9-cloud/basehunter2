@@ -3,20 +3,24 @@ package io.github.nareekminecraft9.basehunter.modules;
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
+import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.utils.misc.input.Input;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
+import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.Hand;
+import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
-import java.util.Comparator;
-import java.util.List;
-import java.util.stream.Collectors;
-import java.util.stream.StreamSupport;
-
 public class WTap extends Module {
+    /** 回転の優先度。 */
+    private static final int ROTATION_PRIORITY = 100;
+
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgCombo = settings.createGroup("Combo");
     private final SettingGroup sgAim = settings.createGroup("Aim-Sync");
@@ -53,10 +57,12 @@ public class WTap extends Module {
         .description("この角度以内に、照準が、向いていれば、「合っている」と、判定する。")
         .defaultValue(15.0).min(1).sliderMax(90).build());
 
-    private int tickCounter = 0;
     private int attackCooldown = 0;
     private boolean releasing = false;
     private int releaseCounter = 0;
+
+    /** auto-walk-to-target が、Wキーを押している状態か。 */
+    private boolean autoWalking = false;
 
     public WTap() {
         super(BaseHunterAddon.CATEGORY, "w-tap",
@@ -68,71 +74,111 @@ public class WTap extends Module {
         attackCooldown = 0;
         releasing = false;
         releaseCounter = 0;
+        autoWalking = false;
     }
 
     @Override
     public void onDeactivate() {
-        if (mc.options != null) {
-            mc.options.forwardKey.setPressed(false);
-        }
+        releasing = false;
+        autoWalking = false;
+        restoreForwardKey();
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (mc.player == null || mc.world == null) return;
 
+        if (attackCooldown > 0) attackCooldown--;
+
         PlayerEntity target = findAimedTarget();
+        double reach = Math.min(range.get(), mc.player.getEntityInteractionRange());
+        boolean inReach = target != null && eyeToBoxDistanceSq(target) <= reach * reach;
 
-        if (target == null) {
-            if (autoWalkToTarget.get()) {
-                mc.options.forwardKey.setPressed(false);
-            }
-            return;
-        }
-
+        // ---- Wキーの扱い(ユーザーの操作を、上書きしたままにしない) ----
         if (releasing) {
             releaseCounter++;
             if (releaseCounter >= releaseTicks.get()) {
                 releasing = false;
-                if (autoWalkToTarget.get()) mc.options.forwardKey.setPressed(true);
+                restoreForwardKey();
             } else {
-                mc.options.forwardKey.setPressed(false);
+                Input.setKeyState(mc.options.forwardKey, false);
             }
-        } else if (autoWalkToTarget.get()) {
-            mc.options.forwardKey.setPressed(true);
+        } else {
+            updateAutoWalk(target != null && inReach);
         }
 
-        if (attackCooldown > 0) {
-            attackCooldown--;
-            return;
-        }
+        // ---- 攻撃 ----
+        if (target == null || !inReach) return;
+        if (attackCooldown > 0) return;
+        if (mc.player.getAttackCooldownProgress(0.5f) < 0.9f) return;
 
-        double dist = mc.player.distanceTo(target);
-        if (dist <= range.get()) {
-            mc.interactionManager.attackEntity(mc.player, target);
+        // 照準を要求する設定のときは、実際に、クロスヘアが、相手に合っているときだけ攻撃する
+        if (requireAimLock.get() && !isCrosshairOn(target)) return;
+
+        final PlayerEntity victim = target;
+        rotateTo(victim.getBoundingBox().getCenter(), () -> {
+            if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
+            mc.interactionManager.attackEntity(mc.player, victim);
             mc.player.swingHand(Hand.MAIN_HAND);
+        });
 
-            attackCooldown = attackCooldownTicks.get();
-            releasing = true;
-            releaseCounter = 0;
-            mc.options.forwardKey.setPressed(false);
+        attackCooldown = attackCooldownTicks.get();
+        releasing = true;
+        releaseCounter = 0;
+        autoWalking = false;
+        Input.setKeyState(mc.options.forwardKey, false);
 
-            if (notify.get()) {
-                ChatUtils.info("WTap: 攻撃 -> %s", target.getName().getString());
-            }
+        if (notify.get()) {
+            ChatUtils.info("WTap: 攻撃 -> %s", victim.getName().getString());
         }
+    }
+
+    /**
+     * ユーザーがWを押していないときだけ、相手に近づくために前進入力を足す。
+     * 条件を外れたら、物理的なキーの状態に戻す。
+     */
+    private void updateAutoWalk(boolean shouldWalk) {
+        boolean physicallyPressed = Input.isPressed(mc.options.forwardKey);
+
+        if (autoWalkToTarget.get() && shouldWalk && !physicallyPressed) {
+            Input.setKeyState(mc.options.forwardKey, true);
+            autoWalking = true;
+        } else if (autoWalking) {
+            restoreForwardKey();
+            autoWalking = false;
+        }
+    }
+
+    /** Wキーを、キーボードの実際の押下状態に戻す。 */
+    private void restoreForwardKey() {
+        if (mc.options == null) return;
+        Input.setKeyState(mc.options.forwardKey, Input.isPressed(mc.options.forwardKey));
+    }
+
+    private boolean isCrosshairOn(Entity target) {
+        return mc.crosshairTarget instanceof EntityHitResult hit && hit.getEntity() == target;
     }
 
     // 「照準が、合っている、相手だけ」を、見つける(AimAssistと、同じ方向を、見ているとき、発動)
     private PlayerEntity findAimedTarget() {
-        List<PlayerEntity> candidates = StreamSupport.stream(mc.world.getEntities().spliterator(), false)
-            .filter(e -> e instanceof PlayerEntity && e != mc.player)
-            .map(e -> (PlayerEntity) e)
-            .filter(p -> mc.player.distanceTo(p) <= range.get() + 2)
-            .filter(p -> !requireAimLock.get() || isAimedAt(p))
-            .sorted(Comparator.comparingDouble(p -> mc.player.distanceTo((Entity) p)))
-            .collect(Collectors.toList());
-        return candidates.isEmpty() ? null : candidates.get(0);
+        double searchRange = range.get() + 2;
+        double rangeSq = searchRange * searchRange;
+        PlayerEntity best = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (PlayerEntity p : mc.world.getPlayers()) {
+            if (p == mc.player) continue;
+            if (!p.isAlive() || p.isSpectator()) continue;
+            if (Friends.get().isFriend(p)) continue;
+
+            double distSq = mc.player.squaredDistanceTo(p);
+            if (distSq > rangeSq || distSq >= bestDistSq) continue;
+            if (requireAimLock.get() && !isAimedAt(p)) continue;
+
+            best = p;
+            bestDistSq = distSq;
+        }
+        return best;
     }
 
     // 自分の、今の、視線の、向きと、相手への、方向の、角度差を、計算する
@@ -148,17 +194,32 @@ public class WTap extends Module {
         float desiredYaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
         float desiredPitch = (float) -Math.toDegrees(Math.atan2(dy, horizontalDist));
 
-        float yawDiff = wrapDegrees(desiredYaw - mc.player.getYaw());
+        float yawDiff = MathHelper.wrapDegrees(desiredYaw - mc.player.getYaw());
         float pitchDiff = desiredPitch - mc.player.getPitch();
 
         double angleDiff = Math.sqrt(yawDiff * yawDiff + pitchDiff * pitchDiff);
         return angleDiff <= aimToleranceDegrees.get();
     }
 
-    private float wrapDegrees(float deg) {
-        deg = deg % 360f;
-        if (deg >= 180f) deg -= 360f;
-        if (deg < -180f) deg += 360f;
-        return deg;
+    private void rotateTo(Vec3d point, Runnable action) {
+        Vec3d eyes = mc.player.getEyePos();
+        double dx = point.x - eyes.x, dy = point.y - eyes.y, dz = point.z - eyes.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+
+        float currentYaw = mc.player.getYaw();
+        float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
+
+        Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, action);
+    }
+
+    private double eyeToBoxDistanceSq(Entity e) {
+        Vec3d eyes = mc.player.getEyePos();
+        Box box = e.getBoundingBox();
+        double x = MathHelper.clamp(eyes.x, box.minX, box.maxX);
+        double y = MathHelper.clamp(eyes.y, box.minY, box.maxY);
+        double z = MathHelper.clamp(eyes.z, box.minZ, box.maxZ);
+        return eyes.squaredDistanceTo(x, y, z);
     }
 }
