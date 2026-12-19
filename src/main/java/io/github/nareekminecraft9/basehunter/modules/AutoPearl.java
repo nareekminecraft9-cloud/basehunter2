@@ -3,15 +3,31 @@ package io.github.nareekminecraft9.basehunter.modules;
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
+import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
+import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
+import net.minecraft.util.math.MathHelper;
 
 public class AutoPearl extends Module {
+    /** 回転の優先度。 */
+    private static final int ROTATION_PRIORITY = 100;
+
+    /** エンダーパールのアイテムクールダウン(20tick)より、確実に長い、最低の間隔。 */
+    private static final int MIN_COOLDOWN_TICKS = 25;
+
+    /** 逃げる方向を決めるために、敵を探す距離。 */
+    private static final double ENEMY_SEARCH_RANGE = 16.0;
+
+    /** パールを投げる、上向きの角度(度)。 */
+    private static final float THROW_PITCH = -35f;
+
     private final SettingGroup sg = settings.getDefaultGroup();
 
     private final Setting<Double> healthTrigger = sg.add(new DoubleSetting.Builder()
@@ -29,6 +45,9 @@ public class AutoPearl extends Module {
 
     private int cooldown = 0;
 
+    /** 今回の、体力が低い状態で、すでに投げたか。体力が回復するまで、再び、投げない。 */
+    private boolean thrown = false;
+
     public AutoPearl() {
         super(BaseHunterAddon.CATEGORY, "auto-pearl",
             "体力が、危険になったら、自動で、エンダーパールを、使って、離脱する。");
@@ -37,31 +56,74 @@ public class AutoPearl extends Module {
     @Override
     public void onActivate() {
         cooldown = 0;
+        thrown = false;
     }
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
-        if (mc.player == null) return;
+        if (mc.player == null || mc.world == null) return;
 
-        if (cooldown > 0) {
-            cooldown--;
+        if (cooldown > 0) cooldown--;
+
+        // 体力が回復したら、次の危機に、備える
+        if (mc.player.getHealth() > healthTrigger.get()) {
+            thrown = false;
             return;
         }
 
-        if (mc.player.getHealth() > healthTrigger.get()) return;
+        if (thrown || cooldown > 0) return;
 
         FindItemResult result = InvUtils.findInHotbar(Items.ENDER_PEARL);
         if (!result.found()) return;
 
-        int prevSlot = mc.player.getInventory().getSelectedSlot();
-        InvUtils.swap(result.slot(), false);
-        mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
-        InvUtils.swap(prevSlot, false);
+        // 敵から遠ざかる向きへ、やや上向きに投げる
+        float yaw = escapeYaw();
+        int slot = result.slot();
 
-        cooldown = cooldownTicks.get();
+        Rotations.rotate(yaw, THROW_PITCH, ROTATION_PRIORITY, () -> {
+            if (mc.player == null || mc.interactionManager == null) return;
+            InvUtils.swap(slot, true);
+            mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
+            InvUtils.swapBack();
+        });
+
+        thrown = true;
+        cooldown = Math.max(cooldownTicks.get(), MIN_COOLDOWN_TICKS);
 
         if (notify.get()) {
             ChatUtils.warning("AutoPearl: 緊急離脱！ (体力: %.1f)", mc.player.getHealth());
         }
+    }
+
+    /** 最も近い敵の、反対方向。敵がいなければ、今向いている方向。 */
+    private float escapeYaw() {
+        PlayerEntity enemy = findNearestEnemy();
+        float currentYaw = mc.player.getYaw();
+        if (enemy == null) return currentYaw;
+
+        double dx = enemy.getX() - mc.player.getX();
+        double dz = enemy.getZ() - mc.player.getZ();
+        float towardEnemy = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        float away = towardEnemy + 180f;
+        return currentYaw + MathHelper.wrapDegrees(away - currentYaw);
+    }
+
+    private PlayerEntity findNearestEnemy() {
+        double rangeSq = ENEMY_SEARCH_RANGE * ENEMY_SEARCH_RANGE;
+        PlayerEntity best = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (PlayerEntity p : mc.world.getPlayers()) {
+            if (p == mc.player) continue;
+            if (!p.isAlive() || p.isSpectator()) continue;
+            if (Friends.get().isFriend(p)) continue;
+
+            double distSq = mc.player.squaredDistanceTo(p);
+            if (distSq > rangeSq || distSq >= bestDistSq) continue;
+
+            best = p;
+            bestDistSq = distSq;
+        }
+        return best;
     }
 }
