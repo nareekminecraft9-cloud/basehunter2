@@ -130,6 +130,8 @@ public class PlayerTraffic extends Module {
             cleanupCounter = 0;
             long now = System.currentTimeMillis();
             traffic.values().removeIf(c -> now - c.lastVisit > EXPIRY_MILLIS);
+            // 記録が消えたマスに居続けるプレイヤーも、再び記録できるようにする
+            lastCell.values().removeIf(k -> !traffic.containsKey(k));
         }
     }
 

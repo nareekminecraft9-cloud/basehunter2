@@ -165,7 +165,11 @@ public class SoundESP extends Module {
         long timeout = timeoutSeconds.get() * 1000L;
         marks.removeIf(m -> now - m.time() > timeout);
 
-        if (pending.isEmpty()) return;
+        if (pending.isEmpty()) {
+            // 消去と受信が重なって、件数がずれていても、ここで0に戻る
+            pendingSize.set(0);
+            return;
+        }
 
         // キーワードは、小文字化を、1tickに1回だけ行う
         List<String> baseLower = baseEnabled.get() ? lowerAll(baseKeywords.get()) : List.of();

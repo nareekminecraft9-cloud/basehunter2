@@ -135,8 +135,8 @@ public class TrapPlus extends Module {
         positions.add(base.west());
         positions.add(base.up(2)); // 頭上(ジャンプ、脱出、防止)
 
-        // 空気のところだけ、必要と判定
-        positions.removeIf(p -> !mc.world.getBlockState(p).isAir());
+        // 空気や水など、ブロックを置ける(置き換えられる)ところだけ、必要と判定
+        positions.removeIf(p -> !mc.world.getBlockState(p).isReplaceable());
         return positions;
     }
 

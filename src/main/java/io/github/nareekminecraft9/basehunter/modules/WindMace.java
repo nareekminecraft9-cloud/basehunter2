@@ -199,6 +199,10 @@ public class WindMace extends Module {
 
         // 回転が反映されてから、この中が実行される。攻撃が終わってから、元のスロットに戻す
         Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
+            if (!isActive()) {
+                attackQueued = false;
+                return;
+            }
             if (mc.player != null && mc.interactionManager != null && victim.isAlive()) {
                 mc.interactionManager.attackEntity(mc.player, victim);
                 mc.player.swingHand(Hand.MAIN_HAND);

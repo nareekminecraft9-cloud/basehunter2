@@ -86,6 +86,8 @@ public class AmethystESP extends Module {
      * 古い世代で始まったスキャンの結果は、捨てる。
      */
     private volatile int generation = 0;
+    /** 世代の確認と結果の登録を、ワールド切替による消去と、同時に行わないための鍵。 */
+    private final Object scanLock = new Object();
     private ClientWorld lastWorld = null;
     private int cleanupCounter = 0;
 
@@ -112,8 +114,10 @@ public class AmethystESP extends Module {
     }
 
     private void resetResults() {
-        generation++;
-        found.clear();
+        synchronized (scanLock) {
+            generation++;
+            found.clear();
+        }
     }
 
     @EventHandler
@@ -207,7 +211,11 @@ public class AmethystESP extends Module {
             }
 
             if (gen != generation) return;
-            found.put(pos, resultList);
+            // 世代の確認と登録を、切替による消去と、同時に行わない
+            synchronized (scanLock) {
+                if (gen != generation) return;
+                found.put(pos, resultList);
+            }
 
             // 通知は、チャンクごとに、新しく見つかったときだけ、1回。メインスレッドで出す
             if (notifyEnabled && !hadLikely && firstLikely != null) {
