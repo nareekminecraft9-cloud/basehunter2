@@ -30,6 +30,9 @@ public class SoundESP extends Module {
     /** 1tickに処理する、音の最大件数。 */
     private static final int MAX_PROCESS_PER_TICK = 64;
 
+    /** memory に記録する地点の上限。これを超えたら、新しい地点は、記録しない。 */
+    private static final int MAX_MEMORY = 2000;
+
     /** この距離(ブロック)より遠い点は、描画しない。 */
     private static final double RENDER_DISTANCE = 256.0;
 
@@ -264,6 +267,7 @@ public class SoundESP extends Module {
         String key = gridX + "_" + gridZ + "_" + kind;
 
         boolean isNew = !memory.containsKey(key);
+        if (isNew && memory.size() >= MAX_MEMORY) return false;
         memory.compute(key, (k, old) -> {
             if (old == null) return new MemoryPoint(x, y, z, kind, 1);
             return new MemoryPoint(old.x(), old.y(), old.z(), kind, old.count() + 1);

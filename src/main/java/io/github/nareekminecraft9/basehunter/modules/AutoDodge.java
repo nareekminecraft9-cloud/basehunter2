@@ -64,7 +64,14 @@ public class AutoDodge extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
-        if (mc.player == null || mc.world == null) return;
+        if (mc.player == null || mc.world == null) {
+            // プレイヤーやワールドが無くなっても、押しっぱなしのキーを残さない
+            if (dangerActive) {
+                dangerActive = false;
+                restoreKeys();
+            }
+            return;
+        }
 
         EndCrystalEntity threat = findThreat();
 
@@ -96,6 +103,10 @@ public class AutoDodge extends Module {
                 Input.setKeyState(mc.options.leftKey, true);
                 restoreKey(mc.options.rightKey);
             }
+        } else {
+            // 危険の最中に strafe を無効にされたときも、押したままのキーを戻す
+            restoreKey(mc.options.leftKey);
+            restoreKey(mc.options.rightKey);
         }
     }
 

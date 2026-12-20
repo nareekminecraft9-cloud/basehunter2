@@ -25,12 +25,17 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.ChunkSection;
 import net.minecraft.world.chunk.WorldChunk;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class BaseChunkFinder extends Module {
+    private static final Logger LOG = LoggerFactory.getLogger(BaseChunkFinder.class);
+
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgBlocks = settings.createGroup("Blocks");
     private final SettingGroup sgValuable = settings.createGroup("Valuables");
@@ -195,7 +200,25 @@ public class BaseChunkFinder extends Module {
     private record Drop(BlockPos pos, long time, String reason, boolean checkBlock) {}
     private record Cluster(List<BlockPos> positions, BlockPos min, BlockPos max, String reason) {}
 
-    private static final Pattern INT = Pattern.compile("-?\\d+");
+    /**
+     * 座標の書式。x y z / x, y, z / X: x Y: y Z: z など、区切りだけで並んだ3つの整数。
+     * 関係のない数字(時刻、個数など)を、座標に混ぜないため、数字同士が、隣り合っていることを要求する。
+     */
+    private static final Pattern COORD3 = Pattern.compile(
+        "(?i)(?:\\bx\\s*[:=]?\\s*)?(-?\\d+)\\s*[,/\\s]\\s*(?:\\by\\s*[:=]?\\s*)?(-?\\d+)\\s*[,/\\s]\\s*(?:\\bz\\s*[:=]?\\s*)?(-?\\d+)");
+    private static final Pattern COORD2 = Pattern.compile(
+        "(?i)(?:\\bx\\s*[:=]?\\s*)?(-?\\d+)\\s*[,/\\s]\\s*(?:\\bz\\s*[:=]?\\s*)?(-?\\d+)");
+
+    /**
+     * スキャン開始時に、メインスレッドで読み取った設定値。
+     * ワーカースレッドから、Setting を直接読まないために使う。
+     */
+    private record ScanConfig(int ignoreRadius, boolean existingEnabled, Set<Block> ldSet,
+                              boolean underwaterOnly, int minLdValuables, int minLdBarrels,
+                              boolean notifyEnabled, int threshold) {}
+
+    /** ワールドの世代。無効化・切断・ワールド切替のたびに増やし、古い世代のスキャン結果は、捨てる。 */
+    private volatile int generation = 0;
 
     private final Map<ChunkPos, Result> found = new ConcurrentHashMap<>();
     private final Map<ChunkPos, List<BlockPos>> valuables = new ConcurrentHashMap<>();
@@ -226,6 +249,7 @@ public class BaseChunkFinder extends Module {
     }
 
     private void clearAll() {
+        generation++;
         found.clear();
         valuables.clear();
         existingLoot.clear();
@@ -309,14 +333,30 @@ public class BaseChunkFinder extends Module {
         final Set<Block> valSet = valuableEnabled.get() ? new HashSet<>(valuableBlocks.get()) : new HashSet<>();
         final int valPoints = valuableScore.get();
         final boolean flagVal = flagOnValuable.get();
-        MeteorExecutor.execute(() -> scan(chunk, blockSet, valSet, valPoints, flagVal));
+
+        // ワーカースレッドで使う設定値は、すべて、ここで(メインスレッドで)読み取る
+        final ScanConfig cfg = new ScanConfig(
+            ignoreRadius.get(),
+            existingEnabled.get(),
+            existingEnabled.get() ? new HashSet<>(ldBlocks.get()) : new HashSet<>(),
+            onlyUnderwater.get(),
+            minLdValuables.get(),
+            minLdBarrels.get(),
+            notify.get(),
+            threshold.get());
+        final int gen = generation;
+
+        MeteorExecutor.execute(() -> scan(chunk, blockSet, valSet, valPoints, flagVal, cfg, gen));
     }
 
-    private void scan(WorldChunk chunk, Set<Block> blockSet, Set<Block> valSet, int valPoints, boolean flagVal) {
+    private void scan(WorldChunk chunk, Set<Block> blockSet, Set<Block> valSet, int valPoints,
+                      boolean flagVal, ScanConfig cfg, int gen) {
         try {
             ChunkPos pos = chunk.getPos();
 
-            if (Math.max(Math.abs(pos.x), Math.abs(pos.z)) < ignoreRadius.get()) {
+            if (gen != generation) return;
+
+            if (Math.max(Math.abs(pos.x), Math.abs(pos.z)) < cfg.ignoreRadius()) {
                 found.remove(pos);
                 valuables.remove(pos);
                 existingLoot.remove(pos);
@@ -336,8 +376,8 @@ public class BaseChunkFinder extends Module {
                 a[1] += w;
             }
 
-            Set<Block> ldSet = existingEnabled.get() ? new HashSet<>(ldBlocks.get()) : new HashSet<>();
-            boolean underwaterOnly = onlyUnderwater.get();
+            Set<Block> ldSet = cfg.ldSet();
+            boolean underwaterOnly = cfg.underwaterOnly();
 
             List<BlockPos> valPositions = new ArrayList<>();
             List<BlockPos> ldPositions = new ArrayList<>();
@@ -395,6 +435,9 @@ public class BaseChunkFinder extends Module {
                 }
             }
 
+            // 古い世代(ワールド切替・無効化の前に始まった)のスキャン結果は、登録しない
+            if (gen != generation) return;
+
             if (valPositions.isEmpty()) {
                 valuables.remove(pos);
             } else {
@@ -402,9 +445,9 @@ public class BaseChunkFinder extends Module {
             }
 
             // ---- 設置済みLootDrop判定 ----
-            if (existingEnabled.get()
-                && ldPositions.size() >= minLdValuables.get()
-                && barrels.size() >= minLdBarrels.get()) {
+            if (cfg.existingEnabled()
+                && ldPositions.size() >= cfg.minLdValuables()
+                && barrels.size() >= cfg.minLdBarrels()) {
 
                 int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
                 int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
@@ -423,7 +466,7 @@ public class BaseChunkFinder extends Module {
                     new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), r);
 
                 boolean isNew = existingLoot.put(pos, cluster) == null;
-                if (isNew && notify.get()) {
+                if (isNew && cfg.notifyEnabled()) {
                     final BlockPos first = ldPositions.get(0);
                     mc.execute(() -> {
                         ChatUtils.info("BaseHunter: LootDrop候補(設置済み) chunk (%d, %d) / (%d, %d, %d)",
@@ -439,12 +482,12 @@ public class BaseChunkFinder extends Module {
             int score = 0;
             for (int[] a : parts.values()) score += a[1];
 
-            boolean flagged = score >= threshold.get() || (flagVal && valTotal > 0);
+            boolean flagged = score >= cfg.threshold() || (flagVal && valTotal > 0);
 
             if (flagged) {
                 String reason = describe(parts);
                 boolean isNew = found.put(pos, new Result(score, reason)) == null;
-                if (isNew && notify.get()) {
+                if (isNew && cfg.notifyEnabled()) {
                     final int s = score;
                     final BlockPos first = valPositions.isEmpty() ? null : valPositions.get(0);
                     mc.execute(() -> {
@@ -460,7 +503,8 @@ public class BaseChunkFinder extends Module {
             } else {
                 found.remove(pos);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            LOG.error("BaseChunkFinder: チャンクのスキャンに失敗しました", e);
         }
     }
 
@@ -594,24 +638,43 @@ public class BaseChunkFinder extends Module {
         }
     }
 
+    /**
+     * メッセージ中の座標を取り出す。数字が隣り合って並んでいる、最後の組だけを座標とみなす。
+     * 3つ(x y z)が見つかればそれを、無ければ2つ(x z)を使う。見つからなければ null。
+     */
     private BlockPos parseCoords(String s) {
-        List<Integer> nums = new ArrayList<>();
-        Matcher m = INT.matcher(s);
-        while (m.find()) {
+        Matcher m3 = COORD3.matcher(s);
+        int[] last3 = null;
+        while (m3.find()) {
             try {
-                nums.add(Integer.parseInt(m.group()));
+                last3 = new int[]{
+                    Integer.parseInt(m3.group(1)), Integer.parseInt(m3.group(2)), Integer.parseInt(m3.group(3))
+                };
             } catch (NumberFormatException ignored) {
+                // 桁数が大きすぎる数字は、座標として扱わない
             }
         }
 
-        int n = nums.size();
-        if (n >= 3) {
+        if (last3 != null) {
+            // 有効なブロック座標の範囲(下限〜上限-1)に収める
             int bottom = mc.world.getBottomY();
-            int y = Math.max(bottom, Math.min(bottom + mc.world.getHeight(), nums.get(n - 2)));
-            return new BlockPos(nums.get(n - 3), y, nums.get(n - 1));
+            int top = bottom + mc.world.getHeight() - 1;
+            int y = Math.max(bottom, Math.min(top, last3[1]));
+            return new BlockPos(last3[0], y, last3[2]);
         }
-        if (n == 2) {
-            return new BlockPos(nums.get(0), mc.player.getBlockY(), nums.get(1));
+
+        Matcher m2 = COORD2.matcher(s);
+        int[] last2 = null;
+        while (m2.find()) {
+            try {
+                last2 = new int[]{Integer.parseInt(m2.group(1)), Integer.parseInt(m2.group(2))};
+            } catch (NumberFormatException ignored) {
+                // 桁数が大きすぎる数字は、座標として扱わない
+            }
+        }
+
+        if (last2 != null) {
+            return new BlockPos(last2[0], mc.player.getBlockY(), last2[1]);
         }
         return null;
     }

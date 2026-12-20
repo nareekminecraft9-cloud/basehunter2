@@ -39,6 +39,9 @@ public class HitCrystalModule extends Module {
     /** 設置したクリスタルの実体が現れるのを待つ最大tick数。 */
     private static final int CONFIRM_TIMEOUT_TICKS = 20;
 
+    /** 破壊を依頼してから、実行されるまでの間、次の依頼を止める tick 数。 */
+    private static final int BREAK_GUARD_TICKS = 3;
+
     /** 剣として扱うアイテム(強い順)。 */
     private static final Item[] SWORDS = {
         Items.NETHERITE_SWORD, Items.DIAMOND_SWORD, Items.IRON_SWORD,
@@ -84,6 +87,9 @@ public class HitCrystalModule extends Module {
     /** 設置を発行したクリスタルの座標と時刻。実体が現れたら、壊して完了とする。 */
     private BlockPos pendingCrystal = null;
     private long pendingSince = 0;
+
+    /** この時刻(tick)までは、破壊を依頼済みとして、次の依頼をしない。 */
+    private long breakGuardUntil = 0;
 
     public HitCrystalModule() {
         super(BaseHunterAddon.CATEGORY, "hit-crystal",
@@ -187,6 +193,9 @@ public class HitCrystalModule extends Module {
 
     /** 設置したクリスタルが現れていれば、壊して true を返す。 */
     private boolean breakPendingCrystal() {
+        // 破壊を依頼した直後は、実行されるのを待つ
+        if (ticks < breakGuardUntil) return true;
+
         List<EndCrystalEntity> crystals = mc.world.getEntitiesByClass(
             EndCrystalEntity.class, new Box(pendingCrystal), e -> e.isAlive());
 
@@ -203,15 +212,20 @@ public class HitCrystalModule extends Module {
             return false;
         }
 
-        pendingCrystal = null;
+        breakGuardUntil = ticks + BREAK_GUARD_TICKS;
+
+        // 攻撃が実行されたときにだけ、「完了」として扱う(実行されなければ、次のtickで、やり直す)
         rotateTo(crystal.getBoundingBox().getCenter(), () -> {
             if (mc.player == null || mc.interactionManager == null || !crystal.isAlive()) return;
             mc.interactionManager.attackEntity(mc.player, crystal);
             mc.player.swingHand(Hand.MAIN_HAND);
+
+            pendingCrystal = null;
+            breakGuardUntil = 0;
+            if (notify.get()) {
+                ChatUtils.info("HitCrystal: クリスタルを爆破");
+            }
         });
-        if (notify.get()) {
-            ChatUtils.info("HitCrystal: クリスタルを爆破");
-        }
         return true;
     }
 
