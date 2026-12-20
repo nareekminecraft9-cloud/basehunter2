@@ -176,7 +176,9 @@ public class AmethystESP extends Module {
             if (gen != generation) return;
 
             if (rawList.isEmpty()) {
-                found.remove(pos);
+                synchronized (scanLock) {
+                    if (gen == generation) found.remove(pos);
+                }
                 return;
             }
 

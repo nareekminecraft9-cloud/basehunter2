@@ -165,7 +165,9 @@ public class DeepslateOrientationESP extends Module {
             boolean hadSuspicious = previous != null && !previous.isEmpty();
 
             if (suspicious.isEmpty()) {
-                found.remove(pos);
+                synchronized (scanLock) {
+                    if (gen == generation) found.remove(pos);
+                }
                 return;
             }
             // 世代の確認と登録を、切替による消去と、同時に行わない

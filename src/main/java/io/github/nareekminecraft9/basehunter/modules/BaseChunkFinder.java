@@ -361,9 +361,13 @@ public class BaseChunkFinder extends Module {
             if (gen != generation) return;
 
             if (Math.max(Math.abs(pos.x), Math.abs(pos.z)) < cfg.ignoreRadius()) {
-                found.remove(pos);
-                valuables.remove(pos);
-                existingLoot.remove(pos);
+                synchronized (scanLock) {
+                    if (gen == generation) {
+                        found.remove(pos);
+                        valuables.remove(pos);
+                        existingLoot.remove(pos);
+                    }
+                }
                 return;
             }
 
