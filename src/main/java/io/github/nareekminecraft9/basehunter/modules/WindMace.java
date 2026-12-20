@@ -71,6 +71,10 @@ public class WindMace extends Module {
     /** メイスに持ち替える前の、ホットバーのスロット。 */
     private int previousSlot = -1;
 
+    /** 攻撃を依頼して、まだ実行されていない間は true。二重の依頼と、早すぎるスロット復元を防ぐ。 */
+    private boolean attackQueued = false;
+    private int queuedTicks = 0;
+
     public WindMace() {
         super(BaseHunterAddon.CATEGORY, "wind-mace",
             "ウィンドチャージやブロックで自力で登ったあと、落下中に、自動でメイス攻撃する。");
@@ -81,6 +85,7 @@ public class WindMace extends Module {
         state = State.WATCHING;
         lockedTarget = null;
         previousSlot = -1;
+        attackQueued = false;
     }
 
     @Override
@@ -110,6 +115,7 @@ public class WindMace extends Module {
         restoreSlot();
         state = State.WATCHING;
         lockedTarget = null;
+        attackQueued = false;
     }
 
     // 落下中で、真下に敵がいるか、常に監視(ここだけ、角度を見る)
@@ -157,6 +163,12 @@ public class WindMace extends Module {
             return;
         }
 
+        // 攻撃を依頼した直後は、実行されるのを待つ(実行前にスロットを戻すと、別の武器で殴ってしまう)
+        if (attackQueued) {
+            if (++queuedTicks > 5) attackQueued = false;
+            return;
+        }
+
         // 他モジュールに持ち替えられていたら、メイスを持ち直す(このtickは殴らない)
         if (!mc.player.getMainHandStack().isOf(Items.MACE)) {
             switchToMace();
@@ -182,18 +194,21 @@ public class WindMace extends Module {
         yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
         float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
 
+        attackQueued = true;
+        queuedTicks = 0;
+
+        // 回転が反映されてから、この中が実行される。攻撃が終わってから、元のスロットに戻す
         Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
-            if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
-            mc.interactionManager.attackEntity(mc.player, victim);
-            mc.player.swingHand(Hand.MAIN_HAND);
+            if (mc.player != null && mc.interactionManager != null && victim.isAlive()) {
+                mc.interactionManager.attackEntity(mc.player, victim);
+                mc.player.swingHand(Hand.MAIN_HAND);
+
+                if (notify.get()) {
+                    ChatUtils.info("WindMace: ヒット -> %s", victim.getName().getString());
+                }
+            }
+            reset();
         });
-
-        if (notify.get()) {
-            ChatUtils.info("WindMace: ヒット -> %s", victim.getName().getString());
-        }
-
-        // 攻撃したら、元のスロットに戻す
-        reset();
     }
 
     // 狙いが、まだ有効か(生きていて、範囲内にいるか)。角度は、ここでは見ない

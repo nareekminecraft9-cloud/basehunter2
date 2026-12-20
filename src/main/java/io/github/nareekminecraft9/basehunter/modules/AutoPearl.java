@@ -19,6 +19,9 @@ public class AutoPearl extends Module {
     /** 回転の優先度。 */
     private static final int ROTATION_PRIORITY = 100;
 
+    /** 投擲を依頼してから、実行されるまでの間、次の依頼を止める tick 数。 */
+    private static final int QUEUE_GUARD_TICKS = 5;
+
     /** エンダーパールのアイテムクールダウン(20tick)より、確実に長い、最低の間隔。 */
     private static final int MIN_COOLDOWN_TICKS = 25;
 
@@ -80,19 +83,23 @@ public class AutoPearl extends Module {
         float yaw = escapeYaw();
         int slot = result.slot();
 
+        // 依頼したのに、まだ実行されていない間の、二重の依頼を防ぐ
+        cooldown = QUEUE_GUARD_TICKS;
+
+        // 実際に投げたときにだけ、「投げた」状態にする
         Rotations.rotate(yaw, THROW_PITCH, ROTATION_PRIORITY, () -> {
             if (mc.player == null || mc.interactionManager == null) return;
             InvUtils.swap(slot, true);
             mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
             InvUtils.swapBack();
+
+            thrown = true;
+            cooldown = Math.max(cooldownTicks.get(), MIN_COOLDOWN_TICKS);
+
+            if (notify.get()) {
+                ChatUtils.warning("AutoPearl: 緊急離脱！ (体力: %.1f)", mc.player.getHealth());
+            }
         });
-
-        thrown = true;
-        cooldown = Math.max(cooldownTicks.get(), MIN_COOLDOWN_TICKS);
-
-        if (notify.get()) {
-            ChatUtils.warning("AutoPearl: 緊急離脱！ (体力: %.1f)", mc.player.getHealth());
-        }
     }
 
     /** 最も近い敵の、反対方向。敵がいなければ、今向いている方向。 */

@@ -21,6 +21,9 @@ public class WTap extends Module {
     /** 回転の優先度。 */
     private static final int ROTATION_PRIORITY = 100;
 
+    /** 攻撃を依頼してから、実行されるまでの間、次の依頼を止める tick 数。 */
+    private static final int QUEUE_GUARD_TICKS = 3;
+
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgCombo = settings.createGroup("Combo");
     private final SettingGroup sgAim = settings.createGroup("Aim-Sync");
@@ -121,21 +124,26 @@ public class WTap extends Module {
         if (requireAimLock.get() && !isCrosshairOn(target)) return;
 
         final PlayerEntity victim = target;
+
+        // 依頼したのに、まだ実行されていない間の、二重の依頼を防ぐ(実際の待ち時間は、実行時に設定する)
+        attackCooldown = QUEUE_GUARD_TICKS;
+
+        // 攻撃が実行されたときにだけ、Wキーを離す状態へ進む
         rotateTo(victim.getBoundingBox().getCenter(), () -> {
             if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
             mc.interactionManager.attackEntity(mc.player, victim);
             mc.player.swingHand(Hand.MAIN_HAND);
+
+            attackCooldown = attackCooldownTicks.get();
+            releasing = true;
+            releaseCounter = 0;
+            autoWalking = false;
+            Input.setKeyState(mc.options.forwardKey, false);
+
+            if (notify.get()) {
+                ChatUtils.info("WTap: 攻撃 -> %s", victim.getName().getString());
+            }
         });
-
-        attackCooldown = attackCooldownTicks.get();
-        releasing = true;
-        releaseCounter = 0;
-        autoWalking = false;
-        Input.setKeyState(mc.options.forwardKey, false);
-
-        if (notify.get()) {
-            ChatUtils.info("WTap: 攻撃 -> %s", victim.getName().getString());
-        }
     }
 
     /**
