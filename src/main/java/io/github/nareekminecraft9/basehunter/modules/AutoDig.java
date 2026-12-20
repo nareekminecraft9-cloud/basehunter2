@@ -1,6 +1,7 @@
 package io.github.nareekminecraft9.basehunter.modules;
 
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
+import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
@@ -12,6 +13,7 @@ import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
@@ -48,6 +50,7 @@ public class AutoDig extends Module {
     private Block breakingBlock = null;
     private int toolSlot = -1;
     private int prevSlotBeforeSwitch = -1;
+    private ClientWorld lastWorld = null;
 
     public AutoDig() {
         super(BaseHunterAddon.CATEGORY, "auto-dig",
@@ -57,6 +60,16 @@ public class AutoDig extends Module {
     @Override
     public void onActivate() {
         resetState();
+        prevSlotBeforeSwitch = -1;
+        lastWorld = mc.world;
+    }
+
+    @EventHandler
+    private void onGameLeft(GameLeftEvent event) {
+        // 古いワールドの掘削状態や、スロット番号を、次のワールドに持ち越さない
+        resetState();
+        prevSlotBeforeSwitch = -1;
+        lastWorld = null;
     }
 
     @Override
@@ -66,6 +79,11 @@ public class AutoDig extends Module {
 
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.world != lastWorld) {
+            resetState();
+            prevSlotBeforeSwitch = -1;
+            lastWorld = mc.world;
+        }
         if (mc.player == null || mc.world == null || mc.interactionManager == null) return;
 
         if (breakingPos != null) {

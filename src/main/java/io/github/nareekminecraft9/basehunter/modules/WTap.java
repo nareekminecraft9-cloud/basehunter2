@@ -130,7 +130,7 @@ public class WTap extends Module {
 
         // 攻撃が実行されたときにだけ、Wキーを離す状態へ進む
         rotateTo(victim.getBoundingBox().getCenter(), () -> {
-            if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
+            if (!isActive() || mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
             mc.interactionManager.attackEntity(mc.player, victim);
             mc.player.swingHand(Hand.MAIN_HAND);
 

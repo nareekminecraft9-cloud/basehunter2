@@ -219,6 +219,8 @@ public class BaseChunkFinder extends Module {
 
     /** ワールドの世代。無効化・切断・ワールド切替のたびに増やし、古い世代のスキャン結果は、捨てる。 */
     private volatile int generation = 0;
+    /** 世代の確認と結果の登録を、ワールド切替による消去と、同時に行わないための鍵。 */
+    private final Object scanLock = new Object();
 
     private final Map<ChunkPos, Result> found = new ConcurrentHashMap<>();
     private final Map<ChunkPos, List<BlockPos>> valuables = new ConcurrentHashMap<>();
@@ -249,11 +251,13 @@ public class BaseChunkFinder extends Module {
     }
 
     private void clearAll() {
-        generation++;
-        found.clear();
-        valuables.clear();
-        existingLoot.clear();
-        drops.clear();
+        synchronized (scanLock) {
+            generation++;
+            found.clear();
+            valuables.clear();
+            existingLoot.clear();
+            drops.clear();
+        }
     }
 
     @EventHandler
@@ -435,73 +439,76 @@ public class BaseChunkFinder extends Module {
                 }
             }
 
-            // 古い世代(ワールド切替・無効化の前に始まった)のスキャン結果は、登録しない
-            if (gen != generation) return;
+            // 世代の確認と登録を、切替による消去と、同時に行わない
+            synchronized (scanLock) {
+                // 古い世代(ワールド切替・無効化の前に始まった)のスキャン結果は、登録しない
+                if (gen != generation) return;
 
-            if (valPositions.isEmpty()) {
-                valuables.remove(pos);
-            } else {
-                valuables.put(pos, valPositions);
-            }
-
-            // ---- 設置済みLootDrop判定 ----
-            if (cfg.existingEnabled()
-                && ldPositions.size() >= cfg.minLdValuables()
-                && barrels.size() >= cfg.minLdBarrels()) {
-
-                int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-                int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-                for (BlockPos p : ldPositions) {
-                    minX = Math.min(minX, p.getX());
-                    minY = Math.min(minY, p.getY());
-                    minZ = Math.min(minZ, p.getZ());
-                    maxX = Math.max(maxX, p.getX());
-                    maxY = Math.max(maxY, p.getY());
-                    maxZ = Math.max(maxZ, p.getZ());
+                if (valPositions.isEmpty()) {
+                    valuables.remove(pos);
+                } else {
+                    valuables.put(pos, valPositions);
                 }
 
-                String r = (underwaterOnly ? "海中の" : "") + "貴重品ブロック x" + ldPositions.size()
-                    + " / 樽 x" + barrels.size();
-                Cluster cluster = new Cluster(new ArrayList<>(ldPositions),
-                    new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), r);
+                // ---- 設置済みLootDrop判定 ----
+                if (cfg.existingEnabled()
+                    && ldPositions.size() >= cfg.minLdValuables()
+                    && barrels.size() >= cfg.minLdBarrels()) {
 
-                boolean isNew = existingLoot.put(pos, cluster) == null;
-                if (isNew && cfg.notifyEnabled()) {
-                    final BlockPos first = ldPositions.get(0);
-                    mc.execute(() -> {
-                        ChatUtils.info("BaseHunter: LootDrop候補(設置済み) chunk (%d, %d) / (%d, %d, %d)",
-                            pos.x, pos.z, first.getX(), first.getY(), first.getZ());
-                        ChatUtils.info("BaseHunter:   理由: %s", r);
-                    });
+                    int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                    int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                    for (BlockPos p : ldPositions) {
+                        minX = Math.min(minX, p.getX());
+                        minY = Math.min(minY, p.getY());
+                        minZ = Math.min(minZ, p.getZ());
+                        maxX = Math.max(maxX, p.getX());
+                        maxY = Math.max(maxY, p.getY());
+                        maxZ = Math.max(maxZ, p.getZ());
+                    }
+
+                    String r = (underwaterOnly ? "海中の" : "") + "貴重品ブロック x" + ldPositions.size()
+                        + " / 樽 x" + barrels.size();
+                    Cluster cluster = new Cluster(new ArrayList<>(ldPositions),
+                        new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), r);
+
+                    boolean isNew = existingLoot.put(pos, cluster) == null;
+                    if (isNew && cfg.notifyEnabled()) {
+                        final BlockPos first = ldPositions.get(0);
+                        mc.execute(() -> {
+                            ChatUtils.info("BaseHunter: LootDrop候補(設置済み) chunk (%d, %d) / (%d, %d, %d)",
+                                pos.x, pos.z, first.getX(), first.getY(), first.getZ());
+                            ChatUtils.info("BaseHunter:   理由: %s", r);
+                        });
+                    }
+                } else {
+                    existingLoot.remove(pos);
                 }
-            } else {
-                existingLoot.remove(pos);
-            }
 
-            // ---- 拠点判定 ----
-            int score = 0;
-            for (int[] a : parts.values()) score += a[1];
+                // ---- 拠点判定 ----
+                int score = 0;
+                for (int[] a : parts.values()) score += a[1];
 
-            boolean flagged = score >= cfg.threshold() || (flagVal && valTotal > 0);
+                boolean flagged = score >= cfg.threshold() || (flagVal && valTotal > 0);
 
-            if (flagged) {
-                String reason = describe(parts);
-                boolean isNew = found.put(pos, new Result(score, reason)) == null;
-                if (isNew && cfg.notifyEnabled()) {
-                    final int s = score;
-                    final BlockPos first = valPositions.isEmpty() ? null : valPositions.get(0);
-                    mc.execute(() -> {
-                        ChatUtils.info("BaseHunter: 候補 chunk (%d, %d) / block (%d, %d) / score %d",
-                            pos.x, pos.z, pos.getStartX(), pos.getStartZ(), s);
-                        ChatUtils.info("BaseHunter:   理由: %s", reason);
-                        if (first != null) {
-                            ChatUtils.info("BaseHunter:   貴重品の位置(例): (%d, %d, %d)",
-                                first.getX(), first.getY(), first.getZ());
-                        }
-                    });
+                if (flagged) {
+                    String reason = describe(parts);
+                    boolean isNew = found.put(pos, new Result(score, reason)) == null;
+                    if (isNew && cfg.notifyEnabled()) {
+                        final int s = score;
+                        final BlockPos first = valPositions.isEmpty() ? null : valPositions.get(0);
+                        mc.execute(() -> {
+                            ChatUtils.info("BaseHunter: 候補 chunk (%d, %d) / block (%d, %d) / score %d",
+                                pos.x, pos.z, pos.getStartX(), pos.getStartZ(), s);
+                            ChatUtils.info("BaseHunter:   理由: %s", reason);
+                            if (first != null) {
+                                ChatUtils.info("BaseHunter:   貴重品の位置(例): (%d, %d, %d)",
+                                    first.getX(), first.getY(), first.getZ());
+                            }
+                        });
+                    }
+                } else {
+                    found.remove(pos);
                 }
-            } else {
-                found.remove(pos);
             }
         } catch (Exception e) {
             LOG.error("BaseChunkFinder: チャンクのスキャンに失敗しました", e);

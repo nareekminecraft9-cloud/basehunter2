@@ -151,6 +151,7 @@ public class AnchorAuraPlus extends Module {
         PlayerEntity target = findNearestTarget();
         if (target == null) {
             placedThisCycle = 0;
+            tickCounter = 0;
             clearActive();
             return;
         }

@@ -88,7 +88,7 @@ public class AutoPearl extends Module {
 
         // 実際に投げたときにだけ、「投げた」状態にする
         Rotations.rotate(yaw, THROW_PITCH, ROTATION_PRIORITY, () -> {
-            if (mc.player == null || mc.interactionManager == null) return;
+            if (!isActive() || mc.player == null || mc.interactionManager == null) return;
             InvUtils.swap(slot, true);
             mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
             InvUtils.swapBack();

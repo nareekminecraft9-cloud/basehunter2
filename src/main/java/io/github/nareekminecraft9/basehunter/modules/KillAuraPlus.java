@@ -53,6 +53,10 @@ public class KillAuraPlus extends Module {
     /** multi-target 用。次に狙う対象の位置。 */
     private int targetCursor = 0;
 
+    /** 攻撃を依頼して、まだ実行されていない間は true。二重の依頼を防ぐ。 */
+    private boolean attackQueued = false;
+    private int queuedTicks = 0;
+
     public KillAuraPlus() {
         super(BaseHunterAddon.CATEGORY, "kill-aura-plus", "正確な、見通し判定つきの、近接自動攻撃。");
     }
@@ -61,6 +65,7 @@ public class KillAuraPlus extends Module {
     public void onActivate() {
         ticksSinceAttack = 0;
         targetCursor = 0;
+        attackQueued = false;
     }
 
     @EventHandler
@@ -68,6 +73,12 @@ public class KillAuraPlus extends Module {
         if (mc.player == null || mc.world == null) return;
 
         if (ticksSinceAttack < 100) ticksSinceAttack++;
+
+        // 攻撃を依頼した直後は、実行されるのを待つ(実行されなければ、数tick後にやり直す)
+        if (attackQueued) {
+            if (++queuedTicks > 5) attackQueued = false;
+            return;
+        }
 
         // cps は小数割り算で間隔を決める(整数除算だと 11〜20 が全て毎tickになる)
         int interval = Math.max(1, Math.round(20f / cps.get()));
@@ -80,13 +91,18 @@ public class KillAuraPlus extends Module {
         if (targets.isEmpty()) return;
 
         PlayerEntity target;
+        int nextCursor;
         if (multiTarget.get()) {
             int index = targetCursor % targets.size();
             target = targets.get(index);
-            targetCursor = index + 1;
+            nextCursor = index + 1;
         } else {
             target = targets.get(0);
+            nextCursor = targetCursor;
         }
+
+        attackQueued = true;
+        queuedTicks = 0;
 
         if (rotate.get()) {
             // 回転パケットを送信した後に、コールバック内で攻撃する
@@ -100,16 +116,21 @@ public class KillAuraPlus extends Module {
             yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
             float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
 
-            Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> attack(target));
+            Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> attack(target, nextCursor));
         } else {
-            attack(target);
+            attack(target, nextCursor);
         }
     }
 
-    private void attack(Entity target) {
+    /** 実際に攻撃できたときにだけ、攻撃間隔と、次の対象の位置を進める。 */
+    private void attack(Entity target, int nextCursor) {
+        attackQueued = false;
+        if (!isActive() || mc.player == null || mc.interactionManager == null || !target.isAlive()) return;
+
         mc.interactionManager.attackEntity(mc.player, target);
         mc.player.swingHand(Hand.MAIN_HAND);
         ticksSinceAttack = 0;
+        targetCursor = nextCursor;
     }
 
     /** 攻撃可能な対象を、近い順に返す。 */

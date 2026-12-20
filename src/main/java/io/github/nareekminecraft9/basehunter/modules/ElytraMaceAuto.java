@@ -217,6 +217,10 @@ public class ElytraMaceAuto extends Module {
 
             // 回転が反映されてから、この中が実行される。攻撃が終わってから、次の状態へ進む
             Rotations.rotate(angles[0], angles[1], ROTATION_PRIORITY, () -> {
+                if (!isActive()) {
+                    attackQueued = false;
+                    return;
+                }
                 if (mc.player != null && mc.interactionManager != null && victim.isAlive()) {
                     mc.interactionManager.attackEntity(mc.player, victim);
                     mc.player.swingHand(Hand.MAIN_HAND);
