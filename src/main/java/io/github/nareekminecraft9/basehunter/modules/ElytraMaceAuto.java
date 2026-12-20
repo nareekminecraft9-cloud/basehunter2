@@ -102,6 +102,10 @@ public class ElytraMaceAuto extends Module {
     /** メイスに持ち替える前の、ホットバーのスロット。 */
     private int previousSlot = -1;
 
+    /** 攻撃を依頼して、まだ実行されていない間は true。二重の依頼と、早すぎるスロット復元を防ぐ。 */
+    private boolean attackQueued = false;
+    private int queuedTicks = 0;
+
     public ElytraMaceAuto() {
         super(BaseHunterAddon.CATEGORY, "elytra-mace-auto",
             "相手の真上に来たら、急降下してメイスで殴り、自動でエリトラを立て直す。");
@@ -114,6 +118,7 @@ public class ElytraMaceAuto extends Module {
         lastFireworkAt = -100;
         lockedTarget = null;
         previousSlot = -1;
+        attackQueued = false;
     }
 
     @Override
@@ -185,6 +190,12 @@ public class ElytraMaceAuto extends Module {
             return;
         }
 
+        // 攻撃を依頼した直後は、実行されるのを待つ(実行前にスロットを戻すと、別の武器で殴ってしまう)
+        if (attackQueued) {
+            if (++queuedTicks > 5) attackQueued = false;
+            return;
+        }
+
         // 他モジュールに持ち替えられていたら、メイスを持ち直す(このtickは殴らない)
         if (!mc.player.getMainHandStack().isOf(Items.MACE)) {
             switchToMace();
@@ -201,21 +212,27 @@ public class ElytraMaceAuto extends Module {
             && mc.player.getAttackCooldownProgress(0.5f) >= 0.9f) {
 
             final PlayerEntity victim = lockedTarget;
+            attackQueued = true;
+            queuedTicks = 0;
+
+            // 回転が反映されてから、この中が実行される。攻撃が終わってから、次の状態へ進む
             Rotations.rotate(angles[0], angles[1], ROTATION_PRIORITY, () -> {
-                if (mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
-                mc.interactionManager.attackEntity(mc.player, victim);
-                mc.player.swingHand(Hand.MAIN_HAND);
+                if (mc.player != null && mc.interactionManager != null && victim.isAlive()) {
+                    mc.interactionManager.attackEntity(mc.player, victim);
+                    mc.player.swingHand(Hand.MAIN_HAND);
+
+                    if (notify.get()) {
+                        ChatUtils.info("ElytraMaceAuto: ヒット -> %s", victim.getName().getString());
+                    }
+                }
+
+                attackQueued = false;
+                if (autoRecover.get()) {
+                    beginRecover();
+                } else {
+                    finish();
+                }
             });
-
-            if (notify.get()) {
-                ChatUtils.info("ElytraMaceAuto: ヒット -> %s", victim.getName().getString());
-            }
-
-            if (autoRecover.get()) {
-                beginRecover();
-            } else {
-                finish();
-            }
             return;
         }
 
@@ -247,11 +264,13 @@ public class ElytraMaceAuto extends Module {
     }
 
     private void beginRecover() {
+        attackQueued = false;
         state = State.RECOVERING;
         recoverStartedAt = ticks;
     }
 
     private void finish() {
+        attackQueued = false;
         restoreSlot();
         lockedTarget = null;
         state = State.IDLE;
