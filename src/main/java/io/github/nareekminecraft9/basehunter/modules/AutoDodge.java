@@ -171,14 +171,15 @@ public class AutoDodge extends Module {
             new Vec3d(box.maxX, box.maxY, box.maxZ)
         };
 
+        // 爆発が届かない距離なら、遮蔽の判定(レイキャスト)をする前に、打ち切る
+        double distanceRatio = explosionPos.distanceTo(center) / (CRYSTAL_POWER * 2.0);
+        if (distanceRatio > 1.0) return 0;
+
         int visible = 0;
         for (Vec3d p : points) {
             if (hasLineOfSight(explosionPos, p)) visible++;
         }
         double exposure = (double) visible / points.length;
-
-        double distanceRatio = explosionPos.distanceTo(center) / (CRYSTAL_POWER * 2.0);
-        if (distanceRatio > 1.0) return 0;
 
         double impact = (1.0 - distanceRatio) * exposure;
         double damage = (impact * impact + impact) / 2.0 * 7.0 * CRYSTAL_POWER + 1.0;

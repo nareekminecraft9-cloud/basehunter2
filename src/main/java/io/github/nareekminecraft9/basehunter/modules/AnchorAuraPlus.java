@@ -15,6 +15,7 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.RespawnAnchorBlock;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
@@ -131,8 +132,22 @@ public class AnchorAuraPlus extends Module {
         inNether = false;
     }
 
+    private ClientWorld lastWorld = null;
+
+    private void resetWorldState() {
+        placedThisCycle = 0;
+        tickCounter = 0;
+        cycleResetAt = 0;
+        clearActive();
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        // ワールド(ディメンション)が変わったら、旧ワールドの座標や処理待ちの状態を捨てる
+        if (mc.world != lastWorld) {
+            lastWorld = mc.world;
+            resetWorldState();
+        }
         if (mc.player == null || mc.world == null) return;
         ticks++;
 

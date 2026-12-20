@@ -163,7 +163,9 @@ public class BuriedTreasureFinder extends Module {
             if (gen != generation) return;
 
             if (chestPositions.isEmpty()) {
-                found.remove(pos);
+                synchronized (scanLock) {
+                    if (gen == generation) found.remove(pos);
+                }
                 return;
             }
 
@@ -196,7 +198,9 @@ public class BuriedTreasureFinder extends Module {
             boolean hadCandidates = previous != null && !previous.isEmpty();
 
             if (candidates.isEmpty()) {
-                found.remove(pos);
+                synchronized (scanLock) {
+                    if (gen == generation) found.remove(pos);
+                }
                 return;
             }
             // 世代の確認と登録を、切替による消去と、同時に行わない

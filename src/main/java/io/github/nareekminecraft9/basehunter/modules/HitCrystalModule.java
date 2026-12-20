@@ -15,6 +15,7 @@ import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.decoration.EndCrystalEntity;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
@@ -110,8 +111,21 @@ public class HitCrystalModule extends Module {
         pendingCrystal = null;
     }
 
+    private ClientWorld lastWorld = null;
+
+    private void resetWorldState() {
+        pendingCrystal = null;
+        lastTargetId = null;
+        breakGuardUntil = 0;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        // ワールド(ディメンション)が変わったら、旧ワールドの座標や処理待ちの状態を捨てる
+        if (mc.world != lastWorld) {
+            lastWorld = mc.world;
+            resetWorldState();
+        }
         if (mc.player == null || mc.world == null) return;
         ticks++;
 
