@@ -49,8 +49,20 @@ public class MaceCombo extends Module {
         restoreSlot();
     }
 
+    /** 死亡・リスポーン・ディメンション移動・再接続で、プレイヤーが入れ替わったことを検出する。 */
+    private Object lastPlayer = null;
+
+    /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
+    private void resetForNewPlayer() {
+        previousSlot = -1;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            resetForNewPlayer();
+        }
         if (mc.player == null) return;
 
         // ShieldBreaker が盾割りをしている間は、スロットに触らない

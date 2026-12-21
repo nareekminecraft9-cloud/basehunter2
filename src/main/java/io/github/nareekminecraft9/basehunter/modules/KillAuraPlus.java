@@ -68,8 +68,22 @@ public class KillAuraPlus extends Module {
         attackQueued = false;
     }
 
+    /** 死亡・リスポーン・ディメンション移動・再接続で、プレイヤーが入れ替わったことを検出する。 */
+    private Object lastPlayer = null;
+
+    /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
+    private void resetForNewPlayer() {
+        attackQueued = false;
+        ticksSinceAttack = 0;
+        targetCursor = 0;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            resetForNewPlayer();
+        }
         if (mc.player == null || mc.world == null) return;
 
         if (ticksSinceAttack < 100) ticksSinceAttack++;
@@ -116,7 +130,10 @@ public class KillAuraPlus extends Module {
             yaw = currentYaw + MathHelper.wrapDegrees(yaw - currentYaw);
             float pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
 
-            Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> attack(target, nextCursor));
+            final Object requester = mc.player;
+            Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
+                if (mc.player == requester) attack(target, nextCursor);
+            });
         } else {
             attack(target, nextCursor);
         }

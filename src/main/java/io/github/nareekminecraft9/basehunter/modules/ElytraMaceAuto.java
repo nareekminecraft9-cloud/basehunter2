@@ -128,8 +128,23 @@ public class ElytraMaceAuto extends Module {
         state = State.IDLE;
     }
 
+    /** 死亡・リスポーン・ディメンション移動・再接続で、プレイヤーが入れ替わったことを検出する。 */
+    private Object lastPlayer = null;
+
+    /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
+    private void resetForNewPlayer() {
+        state = State.IDLE;
+        lockedTarget = null;
+        previousSlot = -1;
+        attackQueued = false;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            resetForNewPlayer();
+        }
         if (mc.player == null || mc.world == null) return;
         ticks++;
 
@@ -212,12 +227,13 @@ public class ElytraMaceAuto extends Module {
             && mc.player.getAttackCooldownProgress(0.5f) >= 0.9f) {
 
             final PlayerEntity victim = lockedTarget;
+            final Object requester = mc.player;
             attackQueued = true;
             queuedTicks = 0;
 
             // 回転が反映されてから、この中が実行される。攻撃が終わってから、次の状態へ進む
             Rotations.rotate(angles[0], angles[1], ROTATION_PRIORITY, () -> {
-                if (!isActive()) {
+                if (!isActive() || mc.player != requester) {
                     attackQueued = false;
                     return;
                 }

@@ -60,8 +60,17 @@ public class TrapPlus extends Module {
         notifiedComplete = false;
     }
 
+    private Object lastWorld = null;
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        // ワールドが変わったら、旧ワールドの対象と、設置の記録を捨てる
+        if (mc.world != lastWorld) {
+            lastWorld = mc.world;
+            lockedTarget = null;
+            placedAny = false;
+            notifiedComplete = false;
+        }
         if (mc.player == null || mc.world == null) return;
 
         if (lockedTarget == null || !isTargetValid(lockedTarget)) {

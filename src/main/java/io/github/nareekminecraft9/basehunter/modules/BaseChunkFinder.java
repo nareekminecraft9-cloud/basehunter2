@@ -1,6 +1,7 @@
 package io.github.nareekminecraft9.basehunter.modules;
 
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
+import io.github.nareekminecraft9.basehunter.utils.ChunkScanQueue;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.game.ReceiveMessageEvent;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
@@ -219,6 +220,8 @@ public class BaseChunkFinder extends Module {
 
     /** ワールドの世代。無効化・切断・ワールド切替のたびに増やし、古い世代のスキャン結果は、捨てる。 */
     private volatile int generation = 0;
+    /** スキャン依頼の待ち行列。溜めすぎず、同じチャンクの古い依頼は、捨てる。 */
+    private final ChunkScanQueue scanQueue = new ChunkScanQueue(256, 4);
     /** 世代の確認と結果の登録を、ワールド切替による消去と、同時に行わないための鍵。 */
     private final Object scanLock = new Object();
 
@@ -251,6 +254,7 @@ public class BaseChunkFinder extends Module {
     }
 
     private void clearAll() {
+        scanQueue.clear();
         synchronized (scanLock) {
             generation++;
             found.clear();
@@ -267,6 +271,8 @@ public class BaseChunkFinder extends Module {
             lastWorld = mc.world;
         }
         if (mc.world == null) return;
+
+        scanQueue.pump();
 
         long now = System.currentTimeMillis();
         long timeout = lootTimeout.get() * 60_000L;
@@ -350,7 +356,7 @@ public class BaseChunkFinder extends Module {
             threshold.get());
         final int gen = generation;
 
-        MeteorExecutor.execute(() -> scan(chunk, blockSet, valSet, valPoints, flagVal, cfg, gen));
+        scanQueue.submit(chunk.getPos(), () -> scan(chunk, blockSet, valSet, valPoints, flagVal, cfg, gen));
     }
 
     private void scan(WorldChunk chunk, Set<Block> blockSet, Set<Block> valSet, int valPoints,
