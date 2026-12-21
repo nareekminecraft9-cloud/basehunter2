@@ -63,8 +63,20 @@ public class CombatCoordinator extends Module {
         enabledByMe.clear();
     }
 
+    /** プレイヤーが入れ替わったことを検出する(死亡・ディメンション移動・再接続)。 */
+    private Object lastPlayer = null;
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            // 新しいプレイヤーでは、戦闘は終わったものとして、自分が有効にしたモジュールを整理する
+            if (mc.player != null && inCombat) {
+                inCombat = false;
+                if (autoDisableWhenSafe.get()) disableModulesEnabledByMe();
+                enabledByMe.clear();
+            }
+        }
         if (mc.player == null || mc.world == null) return;
 
         boolean nearbyEnemy = hasNearbyEnemy();

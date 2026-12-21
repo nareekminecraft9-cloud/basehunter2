@@ -95,8 +95,23 @@ public class WindMace extends Module {
         state = State.WATCHING;
     }
 
+    /** 死亡・リスポーン・ディメンション移動・再接続で、プレイヤーが入れ替わったことを検出する。 */
+    private Object lastPlayer = null;
+
+    /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
+    private void resetForNewPlayer() {
+        state = State.WATCHING;
+        lockedTarget = null;
+        previousSlot = -1;
+        attackQueued = false;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            resetForNewPlayer();
+        }
         if (mc.player == null || mc.world == null) return;
 
         if (mc.player.isOnGround()) {
@@ -183,6 +198,7 @@ public class WindMace extends Module {
         if (mc.player.getAttackCooldownProgress(0.5f) < 0.9f) return;
 
         final PlayerEntity victim = lockedTarget;
+        final Object requester = mc.player;
 
         Vec3d aim = victim.getBoundingBox().getCenter();
         Vec3d eyes = mc.player.getEyePos();
@@ -199,7 +215,7 @@ public class WindMace extends Module {
 
         // 回転が反映されてから、この中が実行される。攻撃が終わってから、元のスロットに戻す
         Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
-            if (!isActive()) {
+            if (!isActive() || mc.player != requester) {
                 attackQueued = false;
                 return;
             }

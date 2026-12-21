@@ -92,8 +92,24 @@ public class WTap extends Module {
         return releasing;
     }
 
+    /** 死亡・リスポーン・ディメンション移動・再接続で、プレイヤーが入れ替わったことを検出する。 */
+    private Object lastPlayer = null;
+
+    /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
+    private void resetForNewPlayer() {
+        releasing = false;
+        releaseCounter = 0;
+        autoWalking = false;
+        attackCooldown = 0;
+        restoreForwardKey();
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            resetForNewPlayer();
+        }
         if (mc.player == null || mc.world == null) return;
 
         if (attackCooldown > 0) attackCooldown--;
@@ -124,13 +140,14 @@ public class WTap extends Module {
         if (requireAimLock.get() && !isCrosshairOn(target)) return;
 
         final PlayerEntity victim = target;
+        final Object requester = mc.player;
 
         // 依頼したのに、まだ実行されていない間の、二重の依頼を防ぐ(実際の待ち時間は、実行時に設定する)
         attackCooldown = QUEUE_GUARD_TICKS;
 
         // 攻撃が実行されたときにだけ、Wキーを離す状態へ進む
         rotateTo(victim.getBoundingBox().getCenter(), () -> {
-            if (!isActive() || mc.player == null || mc.interactionManager == null || !victim.isAlive()) return;
+            if (!isActive() || mc.player != requester || mc.interactionManager == null || !victim.isAlive()) return;
             mc.interactionManager.attackEntity(mc.player, victim);
             mc.player.swingHand(Hand.MAIN_HAND);
 

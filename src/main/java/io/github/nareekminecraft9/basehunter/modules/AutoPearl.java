@@ -62,8 +62,21 @@ public class AutoPearl extends Module {
         thrown = false;
     }
 
+    /** 死亡・リスポーン・ディメンション移動・再接続で、プレイヤーが入れ替わったことを検出する。 */
+    private Object lastPlayer = null;
+
+    /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
+    private void resetForNewPlayer() {
+        thrown = false;
+        cooldown = 0;
+    }
+
     @EventHandler
     private void onTick(TickEvent.Post event) {
+        if (mc.player != lastPlayer) {
+            lastPlayer = mc.player;
+            resetForNewPlayer();
+        }
         if (mc.player == null || mc.world == null) return;
 
         if (cooldown > 0) cooldown--;
@@ -82,13 +95,14 @@ public class AutoPearl extends Module {
         // 敵から遠ざかる向きへ、やや上向きに投げる
         float yaw = escapeYaw();
         int slot = result.slot();
+        final Object requester = mc.player;
 
         // 依頼したのに、まだ実行されていない間の、二重の依頼を防ぐ
         cooldown = QUEUE_GUARD_TICKS;
 
         // 実際に投げたときにだけ、「投げた」状態にする
         Rotations.rotate(yaw, THROW_PITCH, ROTATION_PRIORITY, () -> {
-            if (!isActive() || mc.player == null || mc.interactionManager == null) return;
+            if (!isActive() || mc.player != requester || mc.interactionManager == null) return;
             InvUtils.swap(slot, true);
             mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
             InvUtils.swapBack();

@@ -1,6 +1,7 @@
 package io.github.nareekminecraft9.basehunter.modules;
 
 import io.github.nareekminecraft9.basehunter.BaseHunterAddon;
+import io.github.nareekminecraft9.basehunter.utils.ChunkScanQueue;
 import meteordevelopment.meteorclient.events.game.GameLeftEvent;
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
 import meteordevelopment.meteorclient.events.world.ChunkDataEvent;
@@ -81,6 +82,8 @@ public class BuriedTreasureFinder extends Module {
 
     /** ワールドの世代。古い世代で始まったスキャンの結果は、捨てる。 */
     private volatile int generation = 0;
+    /** スキャン依頼の待ち行列。溜めすぎず、同じチャンクの古い依頼は、捨てる。 */
+    private final ChunkScanQueue scanQueue = new ChunkScanQueue(256, 4);
     /** 世代の確認と結果の登録を、ワールド切替による消去と、同時に行わないための鍵。 */
     private final Object scanLock = new Object();
     private ClientWorld lastWorld = null;
@@ -109,6 +112,7 @@ public class BuriedTreasureFinder extends Module {
     }
 
     private void resetResults() {
+        scanQueue.clear();
         synchronized (scanLock) {
             generation++;
             found.clear();
@@ -123,6 +127,8 @@ public class BuriedTreasureFinder extends Module {
             lastWorld = mc.world;
         }
         if (mc.world == null) return;
+
+        scanQueue.pump();
 
         // アンロードされたチャンクの記録を、一定間隔で掃除する
         cleanupCounter++;
@@ -143,7 +149,7 @@ public class BuriedTreasureFinder extends Module {
         boolean notifyEnabled = notify.get();
         int gen = generation;
 
-        MeteorExecutor.execute(() -> scan(chunk, radius, maxChests, minRatio, notifyEnabled, gen));
+        scanQueue.submit(chunk.getPos(), () -> scan(chunk, radius, maxChests, minRatio, notifyEnabled, gen));
     }
 
     private void scan(WorldChunk chunk, int radius, int maxChests, int minRatio,
