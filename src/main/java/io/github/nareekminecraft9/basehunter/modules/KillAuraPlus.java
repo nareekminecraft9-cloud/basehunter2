@@ -57,12 +57,16 @@ public class KillAuraPlus extends Module {
     private boolean attackQueued = false;
     private int queuedTicks = 0;
 
+    /** 依頼の世代。古い依頼のコールバックが、新しい状態を書き換えないための印。 */
+    private int requestId = 0;
+
     public KillAuraPlus() {
         super(BaseHunterAddon.CATEGORY, "kill-aura-plus", "正確な、見通し判定つきの、近接自動攻撃。");
     }
 
     @Override
     public void onActivate() {
+        requestId++;
         ticksSinceAttack = 0;
         targetCursor = 0;
         attackQueued = false;
@@ -73,6 +77,7 @@ public class KillAuraPlus extends Module {
 
     /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
     private void resetForNewPlayer() {
+        requestId++;
         attackQueued = false;
         ticksSinceAttack = 0;
         targetCursor = 0;
@@ -90,7 +95,10 @@ public class KillAuraPlus extends Module {
 
         // 攻撃を依頼した直後は、実行されるのを待つ(実行されなければ、数tick後にやり直す)
         if (attackQueued) {
-            if (++queuedTicks > 5) attackQueued = false;
+            if (++queuedTicks > 5) {
+                attackQueued = false;
+                requestId++; // 実行されなかった依頼は、後から実行されても、無効にする
+            }
             return;
         }
 
@@ -117,6 +125,7 @@ public class KillAuraPlus extends Module {
 
         attackQueued = true;
         queuedTicks = 0;
+        final int id = ++requestId;
 
         if (rotate.get()) {
             // 回転パケットを送信した後に、コールバック内で攻撃する
@@ -132,7 +141,7 @@ public class KillAuraPlus extends Module {
 
             final Object requester = mc.player;
             Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
-                if (mc.player == requester) attack(target, nextCursor);
+                if (mc.player == requester && id == requestId) attack(target, nextCursor);
             });
         } else {
             attack(target, nextCursor);
