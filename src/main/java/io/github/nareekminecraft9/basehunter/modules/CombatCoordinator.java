@@ -79,6 +79,10 @@ public class CombatCoordinator extends Module {
         }
         if (mc.player == null || mc.world == null) return;
 
+        // ユーザーが手動で OFF にしたモジュールは、自分が有効にしたものではなくなる
+        // (あとでユーザーが ON に戻しても、自動では OFF にしない)
+        enabledByMe.removeIf(name -> !isModuleActive(name));
+
         boolean nearbyEnemy = hasNearbyEnemy();
 
         if (nearbyEnemy && !inCombat) {

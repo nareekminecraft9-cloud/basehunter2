@@ -48,6 +48,9 @@ public class AutoPearl extends Module {
 
     private int cooldown = 0;
 
+    /** 依頼の世代。古い依頼のコールバックが、後から実行されないための印。 */
+    private int requestId = 0;
+
     /** 今回の、体力が低い状態で、すでに投げたか。体力が回復するまで、再び、投げない。 */
     private boolean thrown = false;
 
@@ -58,6 +61,7 @@ public class AutoPearl extends Module {
 
     @Override
     public void onActivate() {
+        requestId++;
         cooldown = 0;
         thrown = false;
     }
@@ -67,6 +71,7 @@ public class AutoPearl extends Module {
 
     /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
     private void resetForNewPlayer() {
+        requestId++;
         thrown = false;
         cooldown = 0;
     }
@@ -96,13 +101,14 @@ public class AutoPearl extends Module {
         float yaw = escapeYaw();
         int slot = result.slot();
         final Object requester = mc.player;
+        final int id = ++requestId;
 
         // 依頼したのに、まだ実行されていない間の、二重の依頼を防ぐ
         cooldown = QUEUE_GUARD_TICKS;
 
         // 実際に投げたときにだけ、「投げた」状態にする
         Rotations.rotate(yaw, THROW_PITCH, ROTATION_PRIORITY, () -> {
-            if (!isActive() || mc.player != requester || mc.interactionManager == null) return;
+            if (id != requestId || !isActive() || mc.player != requester || mc.interactionManager == null) return;
             InvUtils.swap(slot, true);
             mc.interactionManager.interactItem(mc.player, Hand.MAIN_HAND);
             InvUtils.swapBack();

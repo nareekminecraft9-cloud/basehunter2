@@ -106,6 +106,9 @@ public class ElytraMaceAuto extends Module {
     private boolean attackQueued = false;
     private int queuedTicks = 0;
 
+    /** 依頼の世代。古い依頼のコールバックが、新しい状態を書き換えないための印。 */
+    private int requestId = 0;
+
     public ElytraMaceAuto() {
         super(BaseHunterAddon.CATEGORY, "elytra-mace-auto",
             "相手の真上に来たら、急降下してメイスで殴り、自動でエリトラを立て直す。");
@@ -113,6 +116,7 @@ public class ElytraMaceAuto extends Module {
 
     @Override
     public void onActivate() {
+        requestId++;
         state = State.IDLE;
         ticks = 0;
         lastFireworkAt = -100;
@@ -133,6 +137,7 @@ public class ElytraMaceAuto extends Module {
 
     /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
     private void resetForNewPlayer() {
+        requestId++;
         state = State.IDLE;
         lockedTarget = null;
         previousSlot = -1;
@@ -207,7 +212,10 @@ public class ElytraMaceAuto extends Module {
 
         // 攻撃を依頼した直後は、実行されるのを待つ(実行前にスロットを戻すと、別の武器で殴ってしまう)
         if (attackQueued) {
-            if (++queuedTicks > 5) attackQueued = false;
+            if (++queuedTicks > 5) {
+                attackQueued = false;
+                requestId++; // 実行されなかった依頼は、後から実行されても、無効にする
+            }
             return;
         }
 
@@ -230,9 +238,12 @@ public class ElytraMaceAuto extends Module {
             final Object requester = mc.player;
             attackQueued = true;
             queuedTicks = 0;
+            final int id = ++requestId;
 
             // 回転が反映されてから、この中が実行される。攻撃が終わってから、次の状態へ進む
             Rotations.rotate(angles[0], angles[1], ROTATION_PRIORITY, () -> {
+                // 古い依頼は、何も変えずに終わる(新しい状態を、壊さない)
+                if (id != requestId) return;
                 if (!isActive() || mc.player != requester) {
                     attackQueued = false;
                     return;
@@ -284,12 +295,14 @@ public class ElytraMaceAuto extends Module {
     }
 
     private void beginRecover() {
+        requestId++;
         attackQueued = false;
         state = State.RECOVERING;
         recoverStartedAt = ticks;
     }
 
     private void finish() {
+        requestId++;
         attackQueued = false;
         restoreSlot();
         lockedTarget = null;

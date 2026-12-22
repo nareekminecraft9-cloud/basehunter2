@@ -75,6 +75,9 @@ public class WindMace extends Module {
     private boolean attackQueued = false;
     private int queuedTicks = 0;
 
+    /** 依頼の世代。古い依頼のコールバックが、新しい状態を書き換えないための印。 */
+    private int requestId = 0;
+
     public WindMace() {
         super(BaseHunterAddon.CATEGORY, "wind-mace",
             "ウィンドチャージやブロックで自力で登ったあと、落下中に、自動でメイス攻撃する。");
@@ -82,6 +85,7 @@ public class WindMace extends Module {
 
     @Override
     public void onActivate() {
+        requestId++;
         state = State.WATCHING;
         lockedTarget = null;
         previousSlot = -1;
@@ -100,6 +104,7 @@ public class WindMace extends Module {
 
     /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
     private void resetForNewPlayer() {
+        requestId++;
         state = State.WATCHING;
         lockedTarget = null;
         previousSlot = -1;
@@ -127,6 +132,7 @@ public class WindMace extends Module {
     }
 
     private void reset() {
+        requestId++;
         restoreSlot();
         state = State.WATCHING;
         lockedTarget = null;
@@ -180,7 +186,10 @@ public class WindMace extends Module {
 
         // 攻撃を依頼した直後は、実行されるのを待つ(実行前にスロットを戻すと、別の武器で殴ってしまう)
         if (attackQueued) {
-            if (++queuedTicks > 5) attackQueued = false;
+            if (++queuedTicks > 5) {
+                attackQueued = false;
+                requestId++; // 実行されなかった依頼は、後から実行されても、無効にする
+            }
             return;
         }
 
@@ -212,9 +221,12 @@ public class WindMace extends Module {
 
         attackQueued = true;
         queuedTicks = 0;
+        final int id = ++requestId;
 
         // 回転が反映されてから、この中が実行される。攻撃が終わってから、元のスロットに戻す
         Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, () -> {
+            // 古い依頼は、何も変えずに終わる(新しい依頼の状態を、壊さない)
+            if (id != requestId) return;
             if (!isActive() || mc.player != requester) {
                 attackQueued = false;
                 return;

@@ -61,6 +61,9 @@ public class WTap extends Module {
         .defaultValue(15.0).min(1).sliderMax(90).build());
 
     private int attackCooldown = 0;
+
+    /** 依頼の世代。古い依頼のコールバックが、新しい状態(キー操作)を書き換えないための印。 */
+    private int requestId = 0;
     private boolean releasing = false;
     private int releaseCounter = 0;
 
@@ -74,6 +77,7 @@ public class WTap extends Module {
 
     @Override
     public void onActivate() {
+        requestId++;
         attackCooldown = 0;
         releasing = false;
         releaseCounter = 0;
@@ -82,6 +86,7 @@ public class WTap extends Module {
 
     @Override
     public void onDeactivate() {
+        requestId++;
         releasing = false;
         autoWalking = false;
         restoreForwardKey();
@@ -97,6 +102,7 @@ public class WTap extends Module {
 
     /** 古いプレイヤーの状態を捨てる。古いスロット番号を、新しいプレイヤーに適用しないため、持ち替えはしない。 */
     private void resetForNewPlayer() {
+        requestId++;
         releasing = false;
         releaseCounter = 0;
         autoWalking = false;
@@ -141,13 +147,14 @@ public class WTap extends Module {
 
         final PlayerEntity victim = target;
         final Object requester = mc.player;
+        final int id = ++requestId;
 
         // 依頼したのに、まだ実行されていない間の、二重の依頼を防ぐ(実際の待ち時間は、実行時に設定する)
         attackCooldown = QUEUE_GUARD_TICKS;
 
         // 攻撃が実行されたときにだけ、Wキーを離す状態へ進む
         rotateTo(victim.getBoundingBox().getCenter(), () -> {
-            if (!isActive() || mc.player != requester || mc.interactionManager == null || !victim.isAlive()) return;
+            if (id != requestId || !isActive() || mc.player != requester || mc.interactionManager == null || !victim.isAlive()) return;
             mc.interactionManager.attackEntity(mc.player, victim);
             mc.player.swingHand(Hand.MAIN_HAND);
 

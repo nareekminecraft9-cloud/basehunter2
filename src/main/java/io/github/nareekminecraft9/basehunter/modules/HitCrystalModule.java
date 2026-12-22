@@ -92,6 +92,9 @@ public class HitCrystalModule extends Module {
     /** この時刻(tick)までは、破壊を依頼済みとして、次の依頼をしない。 */
     private long breakGuardUntil = 0;
 
+    /** 破壊依頼の世代。古い依頼のコールバックが、後から実行されないための印。 */
+    private int requestId = 0;
+
     public HitCrystalModule() {
         super(BaseHunterAddon.CATEGORY, "hit-crystal",
             "照準が合ったら剣で殴り、浮いた瞬間にクリスタルを設置して爆発させる。");
@@ -99,6 +102,8 @@ public class HitCrystalModule extends Module {
 
     @Override
     public void onActivate() {
+        requestId++;
+        breakGuardUntil = 0;
         ticks = 0;
         lastPlaceAt = -100;
         lastTargetId = null;
@@ -107,6 +112,7 @@ public class HitCrystalModule extends Module {
 
     @Override
     public void onDeactivate() {
+        requestId++;
         lastTargetId = null;
         pendingCrystal = null;
     }
@@ -114,6 +120,7 @@ public class HitCrystalModule extends Module {
     private ClientWorld lastWorld = null;
 
     private void resetWorldState() {
+        requestId++;
         pendingCrystal = null;
         lastTargetId = null;
         breakGuardUntil = 0;
@@ -227,10 +234,11 @@ public class HitCrystalModule extends Module {
         }
 
         breakGuardUntil = ticks + BREAK_GUARD_TICKS;
+        final int id = ++requestId;
 
         // 攻撃が実行されたときにだけ、「完了」として扱う(実行されなければ、次のtickで、やり直す)
         rotateTo(crystal.getBoundingBox().getCenter(), () -> {
-            if (mc.player == null || mc.interactionManager == null || !crystal.isAlive()) return;
+            if (id != requestId || mc.player == null || mc.interactionManager == null || !crystal.isAlive()) return;
             mc.interactionManager.attackEntity(mc.player, crystal);
             mc.player.swingHand(Hand.MAIN_HAND);
 

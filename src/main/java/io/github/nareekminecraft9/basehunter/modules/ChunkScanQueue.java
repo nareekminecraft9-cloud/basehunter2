@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - 待っている依頼の数に上限を設け、超えたら、古いものから捨てる。
  * - ワーカーで同時に動かす数にも上限を設ける。
  *
- * submit / pump / clear は、メインスレッドからだけ呼ぶ。
+ * submit / pump / clear は、呼び出し元のスレッドが違っても、壊れないよう、鍵をかけている。
  */
 public final class ChunkScanQueue {
     private final int maxPending;
@@ -30,7 +30,7 @@ public final class ChunkScanQueue {
     }
 
     /** 依頼を積む。同じチャンクの古い依頼は、置き換える。 */
-    public void submit(ChunkPos pos, Runnable task) {
+    public synchronized void submit(ChunkPos pos, Runnable task) {
         // 置き換えた依頼は、順番を、最後尾に回す
         pending.remove(pos);
         pending.put(pos, task);
@@ -43,25 +43,31 @@ public final class ChunkScanQueue {
     }
 
     /** 空きがあれば、待っている依頼を、ワーカーへ渡す。毎tick呼ぶ。 */
-    public void pump() {
+    public synchronized void pump() {
         while (!pending.isEmpty() && inFlight.get() < maxInFlight) {
             Iterator<Map.Entry<ChunkPos, Runnable>> it = pending.entrySet().iterator();
             Runnable task = it.next().getValue();
             it.remove();
 
             inFlight.incrementAndGet();
-            MeteorExecutor.execute(() -> {
-                try {
-                    task.run();
-                } finally {
-                    inFlight.decrementAndGet();
-                }
-            });
+            try {
+                MeteorExecutor.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        inFlight.decrementAndGet();
+                    }
+                });
+            } catch (RuntimeException e) {
+                // 受け付けられなかったときは、数えた分を戻して、今回は、あきらめる
+                inFlight.decrementAndGet();
+                return;
+            }
         }
     }
 
     /** 待っている依頼を、すべて捨てる(ワーカーで実行中のものは、そのまま)。 */
-    public void clear() {
+    public synchronized void clear() {
         pending.clear();
     }
 }

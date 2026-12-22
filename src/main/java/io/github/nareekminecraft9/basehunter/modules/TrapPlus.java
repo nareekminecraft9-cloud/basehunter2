@@ -55,6 +55,7 @@ public class TrapPlus extends Module {
 
     @Override
     public void onActivate() {
+        lastWorld = mc.world;
         lockedTarget = null;
         placedAny = false;
         notifiedComplete = false;
