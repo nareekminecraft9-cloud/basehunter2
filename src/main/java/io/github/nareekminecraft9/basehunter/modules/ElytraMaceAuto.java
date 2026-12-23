@@ -5,13 +5,16 @@ import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.utils.misc.input.Input;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.BlockPos;
@@ -38,6 +41,21 @@ public class ElytraMaceAuto extends Module {
     /** 立て直しを諦めるまでの最大tick数。 */
     private static final int RECOVER_TIMEOUT_TICKS = 100;
 
+    /** メイスの重撃に必要な、落下距離。 */
+    private static final double MIN_SMASH_FALL_DISTANCE = 1.5;
+
+    /** 防具の入れ替えを、続けて行わないための、最小の間隔(tick)。 */
+    private static final int ARMOR_SWAP_INTERVAL_TICKS = 4;
+
+    /** エリトラを着直したあと、滑空を始め直すために、ジャンプを試す最大回数。 */
+    private static final int MAX_GLIDE_ATTEMPTS = 12;
+
+    /** 落下中に着替える、チェストプレート(強い順)。 */
+    private static final Item[] CHESTPLATES = {
+        Items.NETHERITE_CHESTPLATE, Items.DIAMOND_CHESTPLATE, Items.IRON_CHESTPLATE,
+        Items.GOLDEN_CHESTPLATE, Items.CHAINMAIL_CHESTPLATE, Items.LEATHER_CHESTPLATE
+    };
+
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgDive = settings.createGroup("Dive");
     private final SettingGroup sgRecover = settings.createGroup("Recover");
@@ -61,9 +79,24 @@ public class ElytraMaceAuto extends Module {
         .description("この距離まで近づいたら、メイスで殴る(実際の攻撃可能距離を、超えない)。")
         .defaultValue(3.0).min(1).sliderMax(10).build());
 
+    private final Setting<Boolean> swapToChestplate = sgDive.add(new BoolSetting.Builder()
+        .name("swap-to-chestplate")
+        .description("相手に近づいたら、エリトラをチェストプレートに替えて、落下を始める(滑空中は、落下距離が増えず、メイスの重撃にならないため)。")
+        .defaultValue(true).build());
+
+    private final Setting<Double> swapDistance = sgDive.add(new DoubleSetting.Builder()
+        .name("swap-distance")
+        .description("相手まで、この距離以内に入ったら、チェストプレートに替える。")
+        .defaultValue(8.0).min(4).sliderMax(20).build());
+
     private final Setting<Boolean> autoRecover = sgRecover.add(new BoolSetting.Builder()
         .name("auto-recover")
         .description("殴ったあと、自動でロケット花火を使い、エリトラを再び開く。")
+        .defaultValue(true).build());
+
+    private final Setting<Boolean> reEquipElytra = sgRecover.add(new BoolSetting.Builder()
+        .name("re-equip-elytra")
+        .description("殴ったあと、チェストプレートをエリトラに戻して、再び飛ぶ(地上なら、着直すだけ)。")
         .defaultValue(true).build());
 
     private final Setting<Double> minHeightAboveGround = sgRecover.add(new DoubleSetting.Builder()
@@ -109,6 +142,17 @@ public class ElytraMaceAuto extends Module {
     /** 依頼の世代。古い依頼のコールバックが、新しい状態を書き換えないための印。 */
     private int requestId = 0;
 
+    /** エリトラを脱いで、チェストプレートを着ている(自由落下中)か。 */
+    private boolean chestSwapped = false;
+
+    /** チェストプレートが見つからず、着替えに失敗したか。同じ相手に、何度も試さない。 */
+    private boolean chestSwapFailed = false;
+
+    private long lastArmorSwapAt = -100;
+
+    /** 滑空を始め直すために、ジャンプを試した回数。 */
+    private int glideAttempts = 0;
+
     public ElytraMaceAuto() {
         super(BaseHunterAddon.CATEGORY, "elytra-mace-auto",
             "相手の真上に来たら、急降下してメイスで殴り、自動でエリトラを立て直す。");
@@ -123,12 +167,18 @@ public class ElytraMaceAuto extends Module {
         lockedTarget = null;
         previousSlot = -1;
         attackQueued = false;
+        chestSwapped = false;
+        chestSwapFailed = false;
+        glideAttempts = 0;
     }
 
     @Override
     public void onDeactivate() {
+        releaseJump();
+        reEquipElytraIfNeeded();
         restoreSlot();
         lockedTarget = null;
+        chestSwapped = false;
         state = State.IDLE;
     }
 
@@ -142,6 +192,10 @@ public class ElytraMaceAuto extends Module {
         lockedTarget = null;
         previousSlot = -1;
         attackQueued = false;
+        chestSwapped = false;
+        chestSwapFailed = false;
+        glideAttempts = 0;
+        releaseJump();
     }
 
     @EventHandler
@@ -205,7 +259,8 @@ public class ElytraMaceAuto extends Module {
     }
 
     private void tickDiving() {
-        if (!isGliding() || !isLockedTargetValid()) {
+        // 相手を見失ったら立て直す。エリトラを脱いだ後(自由落下中)は、滑空していなくても続ける
+        if (!isLockedTargetValid() || (!chestSwapped && !isGliding())) {
             beginRecover();
             return;
         }
@@ -225,13 +280,43 @@ public class ElytraMaceAuto extends Module {
             return;
         }
 
-        // 相手の方へ視線を向け続けて、急降下する
         Vec3d aim = lockedTarget.getBoundingBox().getCenter();
         float[] angles = anglesTo(aim);
-        turnToward(angles[0], angles[1]);
+
+        // 滑空中だけ、視線で進行方向を変えて、急降下する(落下中は、視線を動かしても、進路は変わらない)
+        if (!chestSwapped) {
+            turnToward(angles[0], angles[1]);
+        }
+
+        double distSq = eyeToBoxDistanceSq(lockedTarget);
+
+        // 相手に近づいたら、エリトラをチェストプレートに替えて、自由落下を始める
+        // (滑空中は、落下距離が増えず、メイスの重撃にならないため)
+        if (swapToChestplate.get() && !chestSwapped && !chestSwapFailed && isWearingElytra()) {
+            double swapDist = swapDistance.get();
+            if (distSq <= swapDist * swapDist && ticks - lastArmorSwapAt >= ARMOR_SWAP_INTERVAL_TICKS) {
+                lastArmorSwapAt = ticks;
+                if (swapToChestplate()) {
+                    chestSwapped = true;
+                    if (notify.get()) {
+                        ChatUtils.info("ElytraMaceAuto: チェストプレートに持ち替え(落下開始)");
+                    }
+                } else {
+                    chestSwapFailed = true;
+                    if (notify.get()) {
+                        ChatUtils.warning("ElytraMaceAuto: チェストプレートが見つからない。エリトラのまま攻撃します");
+                    }
+                }
+                return; // 着替えたtickは、他の操作をしない
+            }
+        }
 
         double reach = Math.min(hitRange.get(), mc.player.getEntityInteractionRange());
-        if (eyeToBoxDistanceSq(lockedTarget) <= reach * reach
+
+        // メイスの重撃に必要な落下距離。自由落下中だけ、求める
+        boolean enoughFall = !chestSwapped || mc.player.fallDistance > MIN_SMASH_FALL_DISTANCE;
+
+        if (distSq <= reach * reach && enoughFall
             && mc.player.getAttackCooldownProgress(0.5f) >= 0.9f) {
 
             final PlayerEntity victim = lockedTarget;
@@ -274,10 +359,38 @@ public class ElytraMaceAuto extends Module {
     }
 
     private void tickRecovering() {
-        if (mc.player.isOnGround() || !isGliding() || ticks - recoverStartedAt > RECOVER_TIMEOUT_TICKS) {
+        if (mc.player.isOnGround() || ticks - recoverStartedAt > RECOVER_TIMEOUT_TICKS) {
             finish();
             return;
         }
+
+        // チェストプレートを着ている(自由落下中)なら、エリトラを着直す
+        if (!isWearingElytra()) {
+            if (!chestSwapped || !reEquipElytra.get()) {
+                finish();
+                return;
+            }
+            if (ticks - lastArmorSwapAt >= ARMOR_SWAP_INTERVAL_TICKS) {
+                lastArmorSwapAt = ticks;
+                if (!swapToElytra()) {
+                    finish();
+                    return;
+                }
+            }
+            return; // 着るのを、待つ
+        }
+        chestSwapped = false;
+
+        // エリトラを着ているのに、滑空していないなら、ジャンプで滑空を始め直す
+        if (!isGliding()) {
+            if (glideAttempts >= MAX_GLIDE_ATTEMPTS) {
+                finish();
+                return;
+            }
+            pressJumpToGlide();
+            return;
+        }
+        releaseJump();
 
         // 視線を上へ向けてから、ロケット花火で加速する(下向きのまま使うと、地面に突っ込むため)
         turnToward(mc.player.getYaw(), RECOVER_PITCH);
@@ -297,6 +410,7 @@ public class ElytraMaceAuto extends Module {
     private void beginRecover() {
         requestId++;
         attackQueued = false;
+        glideAttempts = 0;
         state = State.RECOVERING;
         recoverStartedAt = ticks;
     }
@@ -304,9 +418,66 @@ public class ElytraMaceAuto extends Module {
     private void finish() {
         requestId++;
         attackQueued = false;
+        releaseJump();
+        reEquipElytraIfNeeded();
         restoreSlot();
         lockedTarget = null;
+        chestSwapped = false;
+        chestSwapFailed = false;
         state = State.IDLE;
+    }
+
+    // ---------------------------------------------------------------- 防具の入れ替え・滑空の再開
+
+    private boolean isWearingElytra() {
+        return mc.player.getEquippedStack(EquipmentSlot.CHEST).isOf(Items.ELYTRA);
+    }
+
+    /** インベントリのチェストプレートを、胴の防具に着る(エリトラは、インベントリに入る)。着替えを依頼できたら true。 */
+    private boolean swapToChestplate() {
+        for (Item chestplate : CHESTPLATES) {
+            FindItemResult result = InvUtils.find(chestplate);
+            // 36以降は、すでに着ている防具のスロット。インベントリの中だけを対象にする
+            if (result.found() && result.slot() < 36) {
+                InvUtils.move().from(result.slot()).toArmor(2);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** インベントリのエリトラを、胴の防具に着る。着替えを依頼できたら true。 */
+    private boolean swapToElytra() {
+        FindItemResult result = InvUtils.find(Items.ELYTRA);
+        if (result.found() && result.slot() < 36) {
+            InvUtils.move().from(result.slot()).toArmor(2);
+            return true;
+        }
+        return false;
+    }
+
+    /** 自由落下で脱いだままなら(地上に降りたときなど)、エリトラを着直す。 */
+    private void reEquipElytraIfNeeded() {
+        if (mc.player == null || !chestSwapped || !reEquipElytra.get()) return;
+        if (!isWearingElytra()) {
+            swapToElytra();
+        }
+    }
+
+    /** 空中でジャンプを押すと、エリトラが開く。押す・離すを、交互に行う(押した瞬間だけが、有効なため)。 */
+    private void pressJumpToGlide() {
+        if (glideAttempts % 2 == 0) {
+            Input.setKeyState(mc.options.jumpKey, true);
+        } else {
+            releaseJump();
+        }
+        glideAttempts++;
+    }
+
+    /** ジャンプキーを、キーボードの実際の押下状態に戻す。 */
+    private void releaseJump() {
+        if (mc.options == null) return;
+        Input.setKeyState(mc.options.jumpKey, Input.isPressed(mc.options.jumpKey));
     }
 
     private boolean isGliding() {
