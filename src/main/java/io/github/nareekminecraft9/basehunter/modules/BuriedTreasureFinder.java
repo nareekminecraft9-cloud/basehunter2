@@ -83,7 +83,7 @@ public class BuriedTreasureFinder extends Module {
     /** ワールドの世代。古い世代で始まったスキャンの結果は、捨てる。 */
     private volatile int generation = 0;
     /** スキャン依頼の待ち行列。溜めすぎず、同じチャンクの古い依頼は、捨てる。 */
-    private final ChunkScanQueue scanQueue = new ChunkScanQueue(256, 4);
+    private final ChunkScanQueue scanQueue = new ChunkScanQueue(4);
     /** 世代の確認と結果の登録を、ワールド切替による消去と、同時に行わないための鍵。 */
     private final Object scanLock = new Object();
     private ClientWorld lastWorld = null;
@@ -128,7 +128,7 @@ public class BuriedTreasureFinder extends Module {
         }
         if (mc.world == null) return;
 
-        scanQueue.pump();
+        scanQueue.pump(this::createScanTask);
 
         // アンロードされたチャンクの記録を、一定間隔で掃除する
         cleanupCounter++;
@@ -140,7 +140,18 @@ public class BuriedTreasureFinder extends Module {
 
     @EventHandler
     private void onChunkData(ChunkDataEvent event) {
-        WorldChunk chunk = event.chunk();
+        // チャンクのデータそのものは、持たず、座標だけを、依頼する
+        scanQueue.request(event.chunk().getPos());
+    }
+
+    /**
+     * 待っているチャンクから、ワーカーで実行する処理を作る。
+     * 設定値は、ここ(メインスレッド)で読み取って、スナップショットとして、渡す。
+     * すでに、アンロードされたチャンクは、null を返して、飛ばす。
+     */
+    private Runnable createScanTask(ChunkPos pos) {
+        if (mc.world == null || !mc.world.getChunkManager().isChunkLoaded(pos.x, pos.z)) return null;
+        final WorldChunk chunk = mc.world.getChunk(pos.x, pos.z);
 
         // 設定値は、メインスレッドで読み取り、スナップショットとして、渡す
         int radius = checkRadius.get();
@@ -149,7 +160,7 @@ public class BuriedTreasureFinder extends Module {
         boolean notifyEnabled = notify.get();
         int gen = generation;
 
-        scanQueue.submit(chunk.getPos(), () -> scan(chunk, radius, maxChests, minRatio, notifyEnabled, gen));
+        return () -> scan(chunk, radius, maxChests, minRatio, notifyEnabled, gen);
     }
 
     private void scan(WorldChunk chunk, int radius, int maxChests, int minRatio,
