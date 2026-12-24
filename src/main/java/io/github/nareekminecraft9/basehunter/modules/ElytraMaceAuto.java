@@ -261,6 +261,9 @@ public class ElytraMaceAuto extends Module {
     private void tickDiving() {
         // 相手を見失ったら立て直す。エリトラを脱いだ後(自由落下中)は、滑空していなくても続ける
         if (!isLockedTargetValid() || (!chestSwapped && !isGliding())) {
+            if (notify.get()) {
+                ChatUtils.info("ElytraMaceAuto: 中断(相手を見失った、または、滑空が終わった)");
+            }
             beginRecover();
             return;
         }
@@ -283,10 +286,8 @@ public class ElytraMaceAuto extends Module {
         Vec3d aim = lockedTarget.getBoundingBox().getCenter();
         float[] angles = anglesTo(aim);
 
-        // 滑空中だけ、視線で進行方向を変えて、急降下する(落下中は、視線を動かしても、進路は変わらない)
-        if (!chestSwapped) {
-            turnToward(angles[0], angles[1]);
-        }
+        // 相手を見続ける(滑空中は、これで進行方向が変わる。落下中は、攻撃の向きを合わせる)
+        turnToward(angles[0], angles[1]);
 
         double distSq = eyeToBoxDistanceSq(lockedTarget);
 
@@ -319,41 +320,30 @@ public class ElytraMaceAuto extends Module {
         if (distSq <= reach * reach && enoughFall
             && mc.player.getAttackCooldownProgress(0.5f) >= 0.9f) {
 
-            final PlayerEntity victim = lockedTarget;
-            final Object requester = mc.player;
-            attackQueued = true;
-            queuedTicks = 0;
-            final int id = ++requestId;
+            PlayerEntity victim = lockedTarget;
+            mc.player.setYaw(angles[0]);
+            mc.player.setPitch(angles[1]);
+            mc.interactionManager.attackEntity(mc.player, victim);
+            mc.player.swingHand(Hand.MAIN_HAND);
 
-            // 回転が反映されてから、この中が実行される。攻撃が終わってから、次の状態へ進む
-            Rotations.rotate(angles[0], angles[1], ROTATION_PRIORITY, () -> {
-                // 古い依頼は、何も変えずに終わる(新しい状態を、壊さない)
-                if (id != requestId) return;
-                if (!isActive() || mc.player != requester) {
-                    attackQueued = false;
-                    return;
-                }
-                if (mc.player != null && mc.interactionManager != null && victim.isAlive()) {
-                    mc.interactionManager.attackEntity(mc.player, victim);
-                    mc.player.swingHand(Hand.MAIN_HAND);
+            if (notify.get()) {
+                ChatUtils.info("ElytraMaceAuto: ヒット -> %s", victim.getName().getString());
+            }
 
-                    if (notify.get()) {
-                        ChatUtils.info("ElytraMaceAuto: ヒット -> %s", victim.getName().getString());
-                    }
-                }
-
-                attackQueued = false;
-                if (autoRecover.get()) {
-                    beginRecover();
-                } else {
-                    finish();
-                }
-            });
+            if (autoRecover.get()) {
+                beginRecover();
+            } else {
+                finish();
+            }
             return;
         }
 
         // 攻撃距離に入らないまま地面が近づいたら、立て直す
         if (estimateHeightAboveGround() < SAFE_GROUND_DISTANCE) {
+            if (notify.get()) {
+                ChatUtils.info("ElytraMaceAuto: 中断(地面が近い。相手まで %.1f、落下距離 %.1f)",
+                    Math.sqrt(distSq), (double) mc.player.fallDistance);
+            }
             beginRecover();
         }
     }
@@ -478,6 +468,13 @@ public class ElytraMaceAuto extends Module {
     private void releaseJump() {
         if (mc.options == null) return;
         Input.setKeyState(mc.options.jumpKey, Input.isPressed(mc.options.jumpKey));
+    }
+
+    @Override
+    public String getInfoString() {
+        if (mc.player == null || lockedTarget == null) return state.name();
+        return String.format("%s 距離%.1f 落下%.1f",
+            state.name(), Math.sqrt(eyeToBoxDistanceSq(lockedTarget)), (double) mc.player.fallDistance);
     }
 
     private boolean isGliding() {
