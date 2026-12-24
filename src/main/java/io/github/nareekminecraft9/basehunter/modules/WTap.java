@@ -55,7 +55,7 @@ public class WTap extends Module {
     private final Setting<Double> repressDistance = sgGeneral.add(new DoubleSetting.Builder()
         .name("repress-distance")
         .description("攻撃後、相手がこの距離より近い間は、Wキーを離したままにする(近づきすぎて、反撃を受けないため。最大10tick)。0で無効。")
-        .defaultValue(2.5).min(0).sliderMax(4).build());
+        .defaultValue(0.0).min(0).sliderMax(4).build());
 
     private final Setting<Boolean> notify = sgGeneral.add(new BoolSetting.Builder()
         .name("chat-notify").defaultValue(false).build());
@@ -201,7 +201,9 @@ public class WTap extends Module {
                 Input.setKeyState(mc.options.forwardKey, false);
             }
         } else {
-            updateAutoWalk(target != null && inReach);
+            updateAutoWalk(target != null);
+            // Wを押しているだけでは、ダッシュにならないので、ダッシュを開始する(W二度押しと同じ状態)
+            if (target != null) startSprint();
         }
 
         // ---- 横移動(ストレイフ) ----
@@ -237,11 +239,21 @@ public class WTap extends Module {
             releaseCounter = 0;
             autoWalking = false;
             Input.setKeyState(mc.options.forwardKey, false);
+            mc.player.setSprinting(false);
 
             if (notify.get()) {
                 ChatUtils.info("WTap: 攻撃 -> %s", victim.getName().getString());
             }
         });
+    }
+
+    /** Wを押している間、条件を満たせば、ダッシュする。 */
+    private void startSprint() {
+        if (mc.player.isSprinting() || !mc.options.forwardKey.isPressed()) return;
+        if (mc.player.isSneaking() || mc.player.isUsingItem()) return;
+        boolean hungry = mc.player.getHungerManager().getFoodLevel() <= 6;
+        if (hungry && !mc.player.getAbilities().allowFlying) return;
+        mc.player.setSprinting(true);
     }
 
     /** 最後に殴った相手が、repress-distance より近くにいるか。 */
