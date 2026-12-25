@@ -17,10 +17,14 @@ import meteordevelopment.meteorclient.utils.render.RenderUtils;
 import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.LeavesBlock;
 import net.minecraft.block.entity.*;
 import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.registry.Registries;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.ChunkSection;
@@ -197,6 +201,68 @@ public class BaseChunkFinder extends Module {
     private final Setting<Boolean> tracers = sgRender.add(new BoolSetting.Builder()
         .name("tracers").description("候補チャンクへ線を引く。").defaultValue(false).build());
 
+    // ---- Entities ----
+    private final SettingGroup sgEntity = settings.createGroup("Entities");
+
+    private final Setting<Boolean> entityDetect = sgEntity.add(new BoolSetting.Builder()
+        .name("entity-detect")
+        .description("防具立て・額縁・絵画・ホッパー付きトロッコ・ボートなどを検知する。")
+        .defaultValue(true).build());
+
+    private final Setting<Integer> entityThreshold = sgEntity.add(new IntSetting.Builder()
+        .name("entity-threshold")
+        .description("チャンク内のエンティティの点数が、これ以上なら表示する(防具立て・額縁は1個3点)。")
+        .defaultValue(6).min(1).sliderMax(40).build());
+
+    private final Setting<SettingColor> entitySide = sgEntity.add(new ColorSetting.Builder()
+        .name("entity-side-color").defaultValue(new SettingColor(0, 255, 120, 25)).build());
+
+    private final Setting<SettingColor> entityLine = sgEntity.add(new ColorSetting.Builder()
+        .name("entity-line-color").defaultValue(new SettingColor(0, 255, 120, 255)).build());
+
+    // ---- Filter / Traces ----
+    private final SettingGroup sgFilter = settings.createGroup("Filter");
+
+    private final Setting<Boolean> excludeNatural = sgFilter.add(new BoolSetting.Builder()
+        .name("exclude-natural-structures")
+        .description("スポナー・試練の間・村の鐘・スカルクシュリーカー・エンドポータル枠があるチャンクは、チェストなどを数えない(シュルカー・エンダーチェスト・貴重品は数える)。")
+        .defaultValue(true).build());
+
+    private final Setting<Integer> maxSameType = sgFilter.add(new IntSetting.Builder()
+        .name("max-same-type")
+        .description("同じ種類のブロックが、チャンク内にこの数より多いときは、その種類を数えない(自然地形や単調な建材の誤検知対策)。")
+        .defaultValue(64).min(4).sliderMax(512).build());
+
+    private final Setting<List<Block>> scatteredBlocks = sgFilter.add(new BlockListSetting.Builder()
+        .name("scattered-blocks")
+        .description("雑に置かれがちなブロック(松明・作業台など)。1個につき1点。")
+        .defaultValue(Blocks.TORCH, Blocks.WALL_TORCH, Blocks.SOUL_TORCH, Blocks.SOUL_WALL_TORCH,
+            Blocks.CRAFTING_TABLE, Blocks.FURNACE, Blocks.LADDER, Blocks.SCAFFOLDING)
+        .build());
+
+    private final Setting<Boolean> orphanLeaves = sgFilter.add(new BoolSetting.Builder()
+        .name("orphan-leaves")
+        .description("原木を失って、枯れる前の葉(伐採の跡)を検知する。")
+        .defaultValue(true).build());
+
+    private final Setting<Integer> orphanLeavesMin = sgFilter.add(new IntSetting.Builder()
+        .name("orphan-leaves-min")
+        .description("この枚数以上あれば、伐採の跡とみなす。")
+        .defaultValue(12).min(1).sliderMax(100).build());
+
+    private final Setting<Boolean> newChunkHighlight = sgFilter.add(new BoolSetting.Builder()
+        .name("new-chunk-highlight")
+        .description("新しく生成されたと思われるチャンク(水や溶岩が流れ始めた)に印を付ける。印の無い帯が、誰かの通った跡の目安。")
+        .defaultValue(false).build());
+
+    private final Setting<SettingColor> newChunkColor = sgFilter.add(new ColorSetting.Builder()
+        .name("new-chunk-color").defaultValue(new SettingColor(255, 40, 40, 160)).build());
+
+    /** このブロックがあるチャンクは、自然の構造物とみなす。 */
+    private static final Set<Block> NATURAL_MARKERS = Set.of(
+        Blocks.SPAWNER, Blocks.TRIAL_SPAWNER, Blocks.VAULT, Blocks.BELL,
+        Blocks.SCULK_SHRIEKER, Blocks.END_PORTAL_FRAME);
+
     private record Result(int score, String reason) {}
     private record Drop(BlockPos pos, long time, String reason, boolean checkBlock) {}
     private record Cluster(List<BlockPos> positions, BlockPos min, BlockPos max, String reason) {}
@@ -216,7 +282,9 @@ public class BaseChunkFinder extends Module {
      */
     private record ScanConfig(int ignoreRadius, boolean existingEnabled, Set<Block> ldSet,
                               boolean underwaterOnly, int minLdValuables, int minLdBarrels,
-                              boolean notifyEnabled, int threshold) {}
+                              boolean notifyEnabled, int threshold,
+                              boolean excludeNatural, int maxSameType, Set<Block> scattered,
+                              boolean orphanLeaves, int orphanLeavesMin) {}
 
     /** ワールドの世代。無効化・切断・ワールド切替のたびに増やし、古い世代のスキャン結果は、捨てる。 */
     private volatile int generation = 0;
@@ -229,6 +297,9 @@ public class BaseChunkFinder extends Module {
     private final Map<ChunkPos, List<BlockPos>> valuables = new ConcurrentHashMap<>();
     private final Map<ChunkPos, Cluster> existingLoot = new ConcurrentHashMap<>();
     private final Map<BlockPos, Drop> drops = new ConcurrentHashMap<>();
+    /** エンティティから見つかった候補。一度見つけたら、ワールドが変わるまで覚えておく。 */
+    private final Map<ChunkPos, Result> entityFound = new ConcurrentHashMap<>();
+    private final Set<ChunkPos> newChunks = ConcurrentHashMap.newKeySet();
     private ClientWorld lastWorld;
     private int tickCounter = 0;
 
@@ -261,6 +332,8 @@ public class BaseChunkFinder extends Module {
             valuables.clear();
             existingLoot.clear();
             drops.clear();
+            entityFound.clear();
+            newChunks.clear();
         }
     }
 
@@ -293,6 +366,8 @@ public class BaseChunkFinder extends Module {
 
         tickCounter++;
         if (tickCounter % 40 == 0) {
+            if (entityDetect.get()) scanEntities();
+
             // 貴重品ブロックが無くなっていたら、表示から消す
             Set<Block> valSet = new HashSet<>(valuableBlocks.get());
             for (Map.Entry<ChunkPos, List<BlockPos>> e : valuables.entrySet()) {
@@ -326,6 +401,49 @@ public class BaseChunkFinder extends Module {
                 if (!any) existingLoot.remove(cp);
             }
         }
+    }
+
+    /** 読み込まれているエンティティを、チャンクごとに点数にする(メインスレッド)。 */
+    private void scanEntities() {
+        Map<ChunkPos, Map<String, int[]>> byChunk = new HashMap<>();
+
+        for (Entity e : mc.world.getEntities()) {
+            String id = Registries.ENTITY_TYPE.getId(e.getType()).getPath();
+            int points = entityWeight(id);
+            if (points <= 0) continue;
+
+            ChunkPos cp = e.getChunkPos();
+            if (Math.max(Math.abs(cp.x), Math.abs(cp.z)) < ignoreRadius.get()) continue;
+
+            int[] a = byChunk.computeIfAbsent(cp, k -> new HashMap<>())
+                .computeIfAbsent(e.getType().getName().getString(), k -> new int[2]);
+            a[0]++;
+            a[1] += points;
+        }
+
+        for (Map.Entry<ChunkPos, Map<String, int[]>> entry : byChunk.entrySet()) {
+            int score = 0;
+            for (int[] a : entry.getValue().values()) score += a[1];
+            if (score < entityThreshold.get()) continue;
+
+            ChunkPos cp = entry.getKey();
+            String reason = describe(entry.getValue());
+            boolean isNew = entityFound.put(cp, new Result(score, reason)) == null;
+            if (isNew && notify.get()) {
+                ChatUtils.info("BaseHunter: エンティティ候補 chunk (%d, %d) / block (%d, %d)",
+                    cp.x, cp.z, cp.getStartX(), cp.getStartZ());
+                ChatUtils.info("BaseHunter:   理由: %s", reason);
+            }
+        }
+    }
+
+    /** エンティティ1体の点数。チェスト付きトロッコは、廃坑に自然に湧くので、低くしている。 */
+    private static int entityWeight(String id) {
+        if (id.equals("armor_stand") || id.endsWith("item_frame")) return 3;
+        if (id.equals("hopper_minecart") || id.endsWith("_chest_boat") || id.equals("bamboo_chest_raft")) return 3;
+        if (id.equals("painting") || id.equals("furnace_minecart") || id.equals("tnt_minecart")) return 2;
+        if (id.equals("chest_minecart") || id.endsWith("_boat") || id.equals("bamboo_raft")) return 1;
+        return 0;
     }
 
     private Set<Block> lootSet() {
@@ -364,7 +482,12 @@ public class BaseChunkFinder extends Module {
             minLdValuables.get(),
             minLdBarrels.get(),
             notify.get(),
-            threshold.get());
+            threshold.get(),
+            excludeNatural.get(),
+            maxSameType.get(),
+            new HashSet<>(scatteredBlocks.get()),
+            orphanLeaves.get(),
+            orphanLeavesMin.get());
         final int gen = generation;
 
         return () -> scan(chunk, blockSet, valSet, valPoints, flagVal, cfg, gen);
@@ -408,7 +531,11 @@ public class BaseChunkFinder extends Module {
             List<BlockPos> ldPositions = new ArrayList<>();
             int valTotal = 0;
 
-            if (!blockSet.isEmpty() || !valSet.isEmpty() || !ldSet.isEmpty()) {
+            boolean natural = false;
+            int orphan = 0;
+            Set<Block> scattered = cfg.scattered();
+
+            {
                 Map<Block, Integer> counts = new HashMap<>();
                 Map<Block, Integer> valCounts = new HashMap<>();
 
@@ -418,7 +545,9 @@ public class BaseChunkFinder extends Module {
                     if (section == null || section.isEmpty()) continue;
                     if (!section.hasAny(state -> {
                         Block bl = state.getBlock();
-                        return blockSet.contains(bl) || valSet.contains(bl) || ldSet.contains(bl);
+                        return blockSet.contains(bl) || valSet.contains(bl) || ldSet.contains(bl)
+                            || scattered.contains(bl) || NATURAL_MARKERS.contains(bl)
+                            || (cfg.orphanLeaves() && bl instanceof LeavesBlock);
                     })) continue;
 
                     int baseY = (chunk.getBottomSectionCoord() + i) << 4;
@@ -426,14 +555,24 @@ public class BaseChunkFinder extends Module {
                     for (int x = 0; x < 16; x++) {
                         for (int y = 0; y < 16; y++) {
                             for (int z = 0; z < 16; z++) {
-                                Block b = section.getBlockState(x, y, z).getBlock();
+                                BlockState blockState = section.getBlockState(x, y, z);
+                                Block b = blockState.getBlock();
+
+                                if (NATURAL_MARKERS.contains(b)) natural = true;
+
+                                // 原木から離れて、枯れる予定の葉(人が置いた葉は除く)
+                                if (cfg.orphanLeaves() && b instanceof LeavesBlock
+                                    && !blockState.get(LeavesBlock.PERSISTENT)
+                                    && blockState.get(LeavesBlock.DISTANCE) == 7) {
+                                    orphan++;
+                                }
 
                                 if (valSet.contains(b)) {
                                     valCounts.merge(b, 1, Integer::sum);
                                     if (valPositions.size() < 256) {
                                         valPositions.add(new BlockPos(pos.getStartX() + x, baseY + y, pos.getStartZ() + z));
                                     }
-                                } else if (blockSet.contains(b)) {
+                                } else if (blockSet.contains(b) || scattered.contains(b)) {
                                     counts.merge(b, 1, Integer::sum);
                                 }
 
@@ -447,6 +586,8 @@ public class BaseChunkFinder extends Module {
                 }
 
                 for (Map.Entry<Block, Integer> e : counts.entrySet()) {
+                    // 同じ種類が多すぎるものは、数えない
+                    if (e.getValue() > cfg.maxSameType()) continue;
                     int[] a = parts.computeIfAbsent(e.getKey().getName().getString(), k -> new int[2]);
                     a[0] += e.getValue();
                     a[1] += e.getValue();
@@ -458,6 +599,16 @@ public class BaseChunkFinder extends Module {
                     a[1] += e.getValue() * valPoints;
                     valTotal += e.getValue();
                 }
+            }
+
+            if (orphan >= cfg.orphanLeavesMin()) {
+                parts.put("原木の無い葉(伐採跡)", new int[]{orphan, Math.min(10, Math.max(1, orphan / 3))});
+            }
+
+            // 自然の構造物では、ありふれたものを数えない
+            if (natural && cfg.excludeNatural()) {
+                parts.keySet().removeIf(k -> !(k.equals("シュルカーボックス")
+                    || k.equals("エンダーチェスト") || k.endsWith("(貴重品)")));
             }
 
             // 世代の確認と登録を、切替による消去と、同時に行わない
@@ -606,6 +757,12 @@ public class BaseChunkFinder extends Module {
 
     @EventHandler
     private void onBlockUpdate(BlockUpdateEvent event) {
+        // 水や溶岩が、流れ始めた場所は、生成されたばかりのチャンクの目安
+        if (newChunkHighlight.get() && !event.newState.getFluidState().isEmpty()
+            && !event.newState.getFluidState().isStill()) {
+            newChunks.add(new ChunkPos(event.pos));
+        }
+
         if (!lootEnabled.get() || mc.world == null || mc.player == null) return;
 
         Set<Block> lootSet = lootSet();
@@ -737,6 +894,35 @@ public class BaseChunkFinder extends Module {
             }
         }
 
+        // エンティティの候補チャンク
+        for (ChunkPos p : entityFound.keySet()) {
+            if (Math.max(Math.abs(p.x - pcx), Math.abs(p.z - pcz)) > maxDist) continue;
+
+            event.renderer.box(
+                p.getStartX(), minY, p.getStartZ(),
+                p.getEndX() + 1, maxY, p.getEndZ() + 1,
+                entitySide.get(), entityLine.get(), shapeMode.get(), 0);
+
+            if (tracers.get()) {
+                event.renderer.line(
+                    RenderUtils.center.x, RenderUtils.center.y, RenderUtils.center.z,
+                    p.getCenterX(), mc.player.getY(), p.getCenterZ(),
+                    entityLine.get());
+            }
+        }
+
+        // 新しく生成されたと思われるチャンク
+        if (newChunkHighlight.get()) {
+            double y = mc.player.getY() - 1;
+            for (ChunkPos p : newChunks) {
+                if (Math.max(Math.abs(p.x - pcx), Math.abs(p.z - pcz)) > maxDist) continue;
+                event.renderer.box(
+                    p.getStartX(), y, p.getStartZ(),
+                    p.getEndX() + 1, y + 0.05, p.getEndZ() + 1,
+                    newChunkColor.get(), newChunkColor.get(), ShapeMode.Lines, 0);
+            }
+        }
+
         // 貴重品ブロック
         for (Map.Entry<ChunkPos, List<BlockPos>> e : valuables.entrySet()) {
             ChunkPos cp = e.getKey();
@@ -806,6 +992,6 @@ public class BaseChunkFinder extends Module {
 
     @Override
     public String getInfoString() {
-        return found.size() + "/" + existingLoot.size() + "/" + drops.size();
+        return found.size() + "/" + existingLoot.size() + "/" + drops.size() + "/" + entityFound.size();
     }
 }
