@@ -72,6 +72,18 @@ public class SoundESP extends Module {
             "block.beacon.activate", "block.beacon.deactivate", "block.respawn_anchor.charge"
         )).build());
 
+    private final Setting<Boolean> redstoneEnabled = sgBase.add(new BoolSetting.Builder()
+        .name("redstone-sounds-enabled")
+        .description("レバー・ディスペンサー・ピストンなどの音も、拠点の音として扱う。")
+        .defaultValue(true).build());
+
+    private final Setting<List<String>> redstoneKeywords = sgBase.add(new StringListSetting.Builder()
+        .name("redstone-keywords")
+        .defaultValue(List.of(
+            "block.lever.click", "block.dispenser.dispense", "block.dispenser.launch",
+            "block.dispenser.fail", "block.piston.extend", "block.piston.contract"))
+        .build());
+
     private final Setting<SettingColor> baseSide = sgBase.add(new ColorSetting.Builder()
         .name("base-side-color").defaultValue(new SettingColor(255, 215, 0, 50)).build());
     private final Setting<SettingColor> baseLine = sgBase.add(new ColorSetting.Builder()
@@ -175,6 +187,11 @@ public class SoundESP extends Module {
         List<String> baseLower = baseEnabled.get() ? lowerAll(baseKeywords.get()) : List.of();
         List<String> villagerLower = villagerEnabled.get() ? lowerAll(villagerKeywords.get()) : List.of();
         List<String> customLower = lowerAll(customKeywords.get());
+        if (redstoneEnabled.get()) {
+            List<String> merged = new ArrayList<>(baseLower);
+            merged.addAll(lowerAll(redstoneKeywords.get()));
+            baseLower = merged;
+        }
 
         for (int i = 0; i < MAX_PROCESS_PER_TICK; i++) {
             PendingSound sound = pending.poll();
