@@ -1,0 +1,16 @@
+[versions]
+minecraft = "1.21.11"
+yarn = "1.21.11+build.1"
+fabric-loader = "0.18.4"
+loom = "1.14-SNAPSHOT"
+mod = "1.0.0"
+meteor = "0.5.8"
+
+[libraries]
+minecraft = { module = "com.mojang:minecraft", version.ref = "minecraft" }
+yarn = { module = "net.fabricmc:yarn", version.ref = "yarn" }
+fabric-loader = { module = "net.fabricmc:fabric-loader", version.ref = "fabric-loader" }
+meteor-client = { module = "meteordevelopment:meteor-client", version.ref = "meteor" }
+
+[plugins]
+fabric-loom = { id = "fabric-loom", version.ref = "loom" }
