@@ -14,7 +14,9 @@ import meteordevelopment.orbit.EventHandler;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.network.packet.s2c.play.PlaySoundFromEntityS2CPacket;
+import net.minecraft.network.packet.s2c.play.WorldEventS2CPacket;
 import net.minecraft.network.packet.s2c.play.PlaySoundS2CPacket;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.*;
@@ -210,6 +212,11 @@ public class SoundESP extends Module {
             sound = new PendingSound(p.getX(), p.getY(), p.getZ(), -1, p.getSound().getIdAsString());
         } else if (event.packet instanceof PlaySoundFromEntityS2CPacket p) {
             sound = new PendingSound(0, 0, 0, p.getEntityId(), p.getSound().getIdAsString());
+        } else if (event.packet instanceof WorldEventS2CPacket p && dispenserSoundId(p.getEventId()) != null) {
+            // ディスペンサー・ドロッパーの音は、ワールドイベントとして届く
+            BlockPos pos = p.getPos();
+            sound = new PendingSound(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, -1,
+                dispenserSoundId(p.getEventId()));
         } else {
             return;
         }
@@ -252,6 +259,16 @@ public class SoundESP extends Module {
         if (isNew && chat.get()) {
             ChatUtils.info("SoundESP: [%s] 音を検知 (%.0f, %.0f, %.0f)", kind, x, y, z);
         }
+    }
+
+    /** ワールドイベントの番号を、音の名前にする。対象外なら null。 */
+    private static String dispenserSoundId(int eventId) {
+        return switch (eventId) {
+            case 1000 -> "minecraft:block.dispenser.dispense";
+            case 1001 -> "minecraft:block.dispenser.fail";
+            case 1002 -> "minecraft:block.dispenser.launch";
+            default -> null;
+        };
     }
 
     private static List<String> lowerAll(List<String> keywords) {

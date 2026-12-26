@@ -258,6 +258,27 @@ public class BaseChunkFinder extends Module {
     private final Setting<SettingColor> newChunkColor = sgFilter.add(new ColorSetting.Builder()
         .name("new-chunk-color").defaultValue(new SettingColor(255, 40, 40, 160)).build());
 
+    private final Setting<Boolean> machineDetect = sgFilter.add(new BoolSetting.Builder()
+        .name("machine-detect")
+        .description("ホッパー・ディスペンサー・オブザーバー・ピストンなどの、装置の密集を検知する。")
+        .defaultValue(true).build());
+
+    private final Setting<Integer> machineMin = sgFilter.add(new IntSetting.Builder()
+        .name("machine-min")
+        .description("チャンク内の装置の部品が、この数以上なら、密集とみなす。")
+        .defaultValue(8).min(2).sliderMax(64).build());
+
+    private final Setting<Integer> machineScore = sgFilter.add(new IntSetting.Builder()
+        .name("machine-score")
+        .description("装置の密集に加える点数。")
+        .defaultValue(10).min(1).sliderMax(50).build());
+
+    /** 装置の部品(ホッパーとディスペンサーは、ブロックエンティティとして別に数える)。 */
+    private static final Set<Block> MACHINE_BLOCKS = Set.of(
+        Blocks.REPEATER, Blocks.COMPARATOR, Blocks.REDSTONE_WIRE, Blocks.REDSTONE_TORCH,
+        Blocks.REDSTONE_WALL_TORCH, Blocks.REDSTONE_BLOCK, Blocks.OBSERVER, Blocks.PISTON,
+        Blocks.STICKY_PISTON, Blocks.SLIME_BLOCK, Blocks.HONEY_BLOCK, Blocks.TARGET);
+
     /** このブロックがあるチャンクは、自然の構造物とみなす。 */
     private static final Set<Block> NATURAL_MARKERS = Set.of(
         Blocks.SPAWNER, Blocks.TRIAL_SPAWNER, Blocks.VAULT, Blocks.BELL,
@@ -284,7 +305,8 @@ public class BaseChunkFinder extends Module {
                               boolean underwaterOnly, int minLdValuables, int minLdBarrels,
                               boolean notifyEnabled, int threshold,
                               boolean excludeNatural, int maxSameType, Set<Block> scattered,
-                              boolean orphanLeaves, int orphanLeavesMin) {}
+                              boolean orphanLeaves, int orphanLeavesMin,
+                              boolean machineDetect, int machineMin, int machineScore) {}
 
     /** ワールドの世代。無効化・切断・ワールド切替のたびに増やし、古い世代のスキャン結果は、捨てる。 */
     private volatile int generation = 0;
@@ -487,7 +509,10 @@ public class BaseChunkFinder extends Module {
             maxSameType.get(),
             new HashSet<>(scatteredBlocks.get()),
             orphanLeaves.get(),
-            orphanLeavesMin.get());
+            orphanLeavesMin.get(),
+            machineDetect.get(),
+            machineMin.get(),
+            machineScore.get());
         final int gen = generation;
 
         return () -> scan(chunk, blockSet, valSet, valPoints, flagVal, cfg, gen);
@@ -533,6 +558,7 @@ public class BaseChunkFinder extends Module {
 
             boolean natural = false;
             int orphan = 0;
+            int machineBlocks = 0;
             Set<Block> scattered = cfg.scattered();
 
             {
@@ -547,7 +573,8 @@ public class BaseChunkFinder extends Module {
                         Block bl = state.getBlock();
                         return blockSet.contains(bl) || valSet.contains(bl) || ldSet.contains(bl)
                             || scattered.contains(bl) || NATURAL_MARKERS.contains(bl)
-                            || (cfg.orphanLeaves() && bl instanceof LeavesBlock);
+                            || (cfg.orphanLeaves() && bl instanceof LeavesBlock)
+                            || (cfg.machineDetect() && MACHINE_BLOCKS.contains(bl));
                     })) continue;
 
                     int baseY = (chunk.getBottomSectionCoord() + i) << 4;
@@ -559,6 +586,7 @@ public class BaseChunkFinder extends Module {
                                 Block b = blockState.getBlock();
 
                                 if (NATURAL_MARKERS.contains(b)) natural = true;
+                                if (cfg.machineDetect() && MACHINE_BLOCKS.contains(b)) machineBlocks++;
 
                                 // 原木から離れて、枯れる予定の葉(人が置いた葉は除く)
                                 if (cfg.orphanLeaves() && b instanceof LeavesBlock
@@ -603,6 +631,18 @@ public class BaseChunkFinder extends Module {
 
             if (orphan >= cfg.orphanLeavesMin()) {
                 parts.put("原木の無い葉(伐採跡)", new int[]{orphan, Math.min(10, Math.max(1, orphan / 3))});
+            }
+
+            // 装置の密集(ホッパー・ディスペンサーと、回路の部品の合計)
+            if (cfg.machineDetect()) {
+                int total = machineBlocks;
+                for (String name : new String[]{"ホッパー", "ディスペンサー/ドロッパー"}) {
+                    int[] a = parts.get(name);
+                    if (a != null) total += a[0];
+                }
+                if (total >= cfg.machineMin()) {
+                    parts.put("装置の密集", new int[]{total, cfg.machineScore()});
+                }
             }
 
             // 自然の構造物では、ありふれたものを数えない
