@@ -1,4 +1,3 @@
-
 package io.github.nareekminecraft9.basehunter;
 
 import io.github.nareekminecraft9.basehunter.modules.*;
@@ -49,6 +48,7 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new HitCrystalModule());
         Modules.get().add(new WTap());
         Modules.get().add(new DeepslateOrientationESP());
+        modules.add(new LeverDispenserAlert());
     }
 
     @Override
