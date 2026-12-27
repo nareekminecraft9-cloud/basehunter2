@@ -79,6 +79,18 @@ public class SoundESP extends Module {
         .description("レバー・ディスペンサー・ピストンなどの音も、拠点の音として扱う。")
         .defaultValue(true).build());
 
+    private final Setting<Boolean> longRangeEnabled = sgBase.add(new BoolSetting.Builder()
+        .name("long-range-sounds-enabled")
+        .description("音ブロック・鐘・ヤギの角笛・花火など、遠くまで届く音も検知する。")
+        .defaultValue(true).build());
+
+    private final Setting<List<String>> longRangeKeywords = sgBase.add(new StringListSetting.Builder()
+        .name("long-range-keywords")
+        .defaultValue(List.of(
+            "block.note_block", "block.bell.use", "item.goat_horn", "block.beacon",
+            "entity.firework_rocket", "item.trident.thunder"))
+        .build());
+
     private final Setting<List<String>> redstoneKeywords = sgBase.add(new StringListSetting.Builder()
         .name("redstone-keywords")
         .defaultValue(List.of(
@@ -189,6 +201,11 @@ public class SoundESP extends Module {
         List<String> baseLower = baseEnabled.get() ? lowerAll(baseKeywords.get()) : List.of();
         List<String> villagerLower = villagerEnabled.get() ? lowerAll(villagerKeywords.get()) : List.of();
         List<String> customLower = lowerAll(customKeywords.get());
+        if (longRangeEnabled.get()) {
+            List<String> merged = new ArrayList<>(baseLower);
+            merged.addAll(lowerAll(longRangeKeywords.get()));
+            baseLower = merged;
+        }
         if (redstoneEnabled.get()) {
             List<String> merged = new ArrayList<>(baseLower);
             merged.addAll(lowerAll(redstoneKeywords.get()));

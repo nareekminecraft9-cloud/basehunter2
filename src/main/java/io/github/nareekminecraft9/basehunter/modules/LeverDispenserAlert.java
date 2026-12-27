@@ -15,10 +15,12 @@ import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.ButtonBlock;
 import net.minecraft.block.DispenserBlock;
 import net.minecraft.block.LeverBlock;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.network.packet.s2c.play.WorldEventS2CPacket;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.util.math.BlockPos;
 
 import java.util.ArrayList;
@@ -37,6 +39,11 @@ public class LeverDispenserAlert extends Module {
     private final Setting<Boolean> requireDispenser = sg.add(new BoolSetting.Builder()
         .name("require-dispenser")
         .description("ON: レバーとディスペンサーが続けて動いたときだけ知らせる。OFF: レバーだけでも知らせる。")
+        .defaultValue(true).build());
+
+    private final Setting<Boolean> includeButtons = sg.add(new BoolSetting.Builder()
+        .name("include-buttons")
+        .description("ボタンにも反応する(木のボタンは、矢でも押される)。")
         .defaultValue(true).build());
 
     private final Setting<Integer> linkDistance = sg.add(new IntSetting.Builder()
@@ -133,6 +140,9 @@ public class LeverDispenserAlert extends Module {
         if (after.isOf(Blocks.LEVER) && before.isOf(Blocks.LEVER)
             && !after.get(LeverBlock.POWERED).equals(before.get(LeverBlock.POWERED))) {
             addLever(event.pos.toImmutable());
+        } else if (includeButtons.get() && after.isIn(BlockTags.BUTTONS) && before.isOf(after.getBlock())
+            && after.get(ButtonBlock.POWERED) && !before.get(ButtonBlock.POWERED)) {
+            addLever(event.pos.toImmutable());
         } else if ((after.isOf(Blocks.DISPENSER) || after.isOf(Blocks.DROPPER))
             && before.isOf(after.getBlock())
             && after.get(DispenserBlock.TRIGGERED) && !before.get(DispenserBlock.TRIGGERED)) {
@@ -213,11 +223,11 @@ public class LeverDispenserAlert extends Module {
         if (!notify.get()) return;
 
         if (dispenser != null) {
-            ChatUtils.info("LeverDispenserAlert: レバー (%d, %d, %d) -> ディスペンサー (%d, %d, %d)",
+            ChatUtils.info("LeverDispenserAlert: レバー/ボタン (%d, %d, %d) -> ディスペンサー (%d, %d, %d)",
                 lever.getX(), lever.getY(), lever.getZ(),
                 dispenser.getX(), dispenser.getY(), dispenser.getZ());
         } else {
-            ChatUtils.info("LeverDispenserAlert: レバーが操作された (%d, %d, %d)",
+            ChatUtils.info("LeverDispenserAlert: レバー/ボタンが操作された (%d, %d, %d)",
                 lever.getX(), lever.getY(), lever.getZ());
         }
     }
