@@ -49,6 +49,9 @@ public class BaseHunterAddon extends MeteorAddon {
         Modules.get().add(new WTap());
         Modules.get().add(new DeepslateOrientationESP());
         modules.add(new LeverDispenserAlert());
+        modules.add(new SpawnerFinder());
+        modules.add(new EntityFinder());
+        modules.add(new HiddenLightFinder());
     }
 
     @Override
