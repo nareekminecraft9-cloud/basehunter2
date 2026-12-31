@@ -52,6 +52,7 @@ public class BaseHunterAddon extends MeteorAddon {
         modules.add(new SpawnerFinder());
         modules.add(new EntityFinder());
         modules.add(new HiddenLightFinder());
+        modules.add(new ScreenDump());
     }
 
     @Override
